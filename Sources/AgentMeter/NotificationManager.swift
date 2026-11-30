@@ -155,9 +155,13 @@ struct RenewalTracker {
     mutating func pendingNotification(
         providerID: String,
         renewal: SubscriptionRenewal,
+        automatic: SubscriptionRenewalInfo?,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Date? {
+        if let automatic, automatic.cancelsAt != nil || (automatic.renewsAt == nil && automatic.expiresAt != nil) {
+            return nil
+        }
         let nextRenewalDate = renewal.nextRenewal(after: now, calendar: calendar)
         guard let reminderDate = renewal.reminderDate(for: nextRenewalDate, calendar: calendar) else {
             return nil
@@ -217,7 +221,8 @@ final class NotificationManager {
         if let renewal = settings.renewal(for: provider.id),
            let renewalDate = renewalTracker.pendingNotification(
                providerID: provider.id,
-               renewal: renewal
+               renewal: renewal,
+               automatic: usage.subscriptionRenewal
            ) {
             postRenewalNotification(
                 provider: provider,

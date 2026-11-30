@@ -43,23 +43,26 @@ final class CodexReaderTests: XCTestCase {
     }
 
     @MainActor
-    func testRolloutFallbackDropsStaleCachedCreditsButKeepsTheAccountEmail() async throws {
+    func testNewerRolloutDropsFreshCachedCreditsButKeepsTheAccountEmail() async throws {
         let sessions = FileManager.default.temporaryDirectory.appendingPathComponent("CodexReaderTests-\(UUID())")
         let day = sessions.appendingPathComponent("2026/07/01")
         try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: sessions) }
-        try Data(sampleLine.utf8).write(to: day.appendingPathComponent("rollout-test.jsonl"))
+        let now = Date()
+        let timestamp = ISO8601DateFormatter().string(from: now)
+        let rollout = sampleLine.replacingOccurrences(of: "2026-07-01T20:24:41.123Z", with: timestamp)
+        try Data(rollout.utf8).write(to: day.appendingPathComponent("rollout-test.jsonl"))
         let provider = CodexProvider()
         let cache = CodexAccountCache()
-        let now = Date()
         let cached = CodexAccountReading(
             email: "codex@example.com", planType: "pro",
             rateLimits: .init(primary: nil, secondary: nil, limitId: nil, planType: "pro", credits: nil,
                               resetCreditExpirations: [nil, now.addingTimeInterval(3600)])
         )
-        cache.store(cached, for: provider.id, at: now.addingTimeInterval(-CodexAppServerClient.pollInterval - 1))
+        cache.store(cached, for: provider.id, at: now.addingTimeInterval(-5))
 
         let usage = try await provider.fetch(sessionsRoot: sessions, cache: cache) { _ in
+            XCTFail("The app-server cache is still fresh")
             throw CodexAppServerError.timeout
         }
 

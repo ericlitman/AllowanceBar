@@ -162,7 +162,9 @@ enum StatusSnapshotWriter {
     }
 
     @MainActor
-    static func writeIfEnabled(store: UsageStore, settings: SettingsStore) {
+    static func writeIfEnabled(
+        store: UsageStore, settings: SettingsStore, to url: URL = StatusPaths.snapshotFileURL
+    ) {
         guard settings.agentAccessEnabled else { return }
 
         let providers = store.visibleProviders.map { provider in
@@ -186,7 +188,7 @@ enum StatusSnapshotWriter {
         )
 
         do {
-            try write(snapshot)
+            try write(snapshot, to: url)
         } catch {
             // Snapshot failures must never affect the menu bar app.
         }
@@ -202,8 +204,7 @@ enum StatusSnapshotWriter {
         return (email, CodexPlan.displayName(rawPlan))
     }
 
-    nonisolated static func write(_ snapshot: StatusSnapshot) throws {
-        let url = StatusPaths.snapshotFileURL
+    nonisolated static func write(_ snapshot: StatusSnapshot, to url: URL) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try StatusJSON.encode(snapshot)

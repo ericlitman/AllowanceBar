@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import AppKit
+import AgentMeterStatusKit
 
 /// Holds the latest usage for all providers and refreshes them on a timer,
 /// plus a file watcher so Codex numbers update right after CLI activity.
@@ -31,20 +32,23 @@ final class UsageStore: ObservableObject {
     private var credentialGenerations: [String: Int] = [:]
     /// Nil when the provider list was injected (tests): the proxy's logins
     /// then never change it.
-    private let proxyConfig: (@Sendable () -> CLIProxyConfig?)?
+    private let proxyClient: (@Sendable () -> CLIProxyClient?)?
+    private let snapshotURL: URL
 
     init(
         settings: SettingsStore,
         providers: [any UsageProvider]? = nil,
-        proxyConfig: (@Sendable () -> CLIProxyConfig?)? = nil
+        proxyClient: (@Sendable () -> CLIProxyClient?)? = nil,
+        snapshotURL: URL = StatusPaths.snapshotFileURL
     ) {
         self.settings = settings
-        if let proxyConfig {
-            self.proxyConfig = proxyConfig
+        self.snapshotURL = snapshotURL
+        if let proxyClient {
+            self.proxyClient = proxyClient
         } else if providers == nil {
-            self.proxyConfig = { @Sendable in CLIProxyConfig.current() }
+            self.proxyClient = { @Sendable in CLIProxyConfig.current().map { CLIProxyClient(config: $0) } }
         } else {
-            self.proxyConfig = nil
+            self.proxyClient = nil
         }
         self.providers = providers ?? Self.defaultProviders(
             extraAccounts: settings.extraAccounts,
@@ -340,16 +344,16 @@ final class UsageStore: ObservableObject {
             var fetched = Set<String>()
             await fetchVisible(skipping: &fetched, forceRefresh: forceRefresh)
             DebugLog.write("refresh: all done, writing snapshot")
-            StatusSnapshotWriter.writeIfEnabled(store: self, settings: settings)
+            StatusSnapshotWriter.writeIfEnabled(store: self, settings: settings, to: snapshotURL)
             let change = await sync.value
             // Rows the new login list added.
             if change.rows {
                 await fetchVisible(skipping: &fetched, forceRefresh: forceRefresh)
             }
-            await refreshLocalCodexRenewals()
+            Task { await self.refreshLocalCodexRenewals() }
             // New rows or new places in the proxy's order.
             if change.rows || change.priorities {
-                StatusSnapshotWriter.writeIfEnabled(store: self, settings: settings)
+                StatusSnapshotWriter.writeIfEnabled(store: self, settings: settings, to: snapshotURL)
             }
         }
     }
@@ -378,11 +382,11 @@ final class UsageStore: ObservableObject {
     /// list changed in any way, priorities included. When the proxy can't be
     /// reached, the last known rows stay and show the error themselves.
     private func syncProxyLogins() async -> (rows: Bool, priorities: Bool) {
-        guard let proxyConfig else { return (false, false) }
+        guard let proxyClient else { return (false, false) }
         let logins: [CLIProxyLoginKey]
         let accounts: [CLIProxyClient.Account]
-        if let config = proxyConfig() {
-            guard let list = try? await CLIProxyClient(config: config).logins() else { return (false, false) }
+        if let client = proxyClient() {
+            guard let list = try? await client.logins() else { return (false, false) }
             accounts = list
             logins = CLIProxyLoginKey.keys(from: accounts)
         } else {

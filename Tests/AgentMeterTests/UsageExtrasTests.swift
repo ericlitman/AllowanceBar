@@ -159,10 +159,10 @@ final class UsageExtrasTests: XCTestCase {
         XCTAssertEqual(SubscriptionRenewalInfo.hoverText(auto: nil, manual: manual, now: now), "Renews " + now.formatted(date: .abbreviated, time: .omitted))
     }
 
-    func testRenewalHoverFallsBackToManualWhenAutomaticDatesHavePassed() {
+    func testRenewalHoverFallsBackToManualWhenRenewalPassesBeforeExpiration() {
         let manualDate = now.addingTimeInterval(86_400)
         let manual = SubscriptionRenewal(anchorDate: manualDate, platform: .chatgpt, remindDaysBefore: 0)
-        let automatic = SubscriptionRenewalInfo(renewsAt: now, expiresAt: now, cancelsAt: now.addingTimeInterval(-1))
+        let automatic = SubscriptionRenewalInfo(renewsAt: now, expiresAt: now.addingTimeInterval(3600))
 
         XCTAssertNil(SubscriptionRenewalInfo.hoverText(auto: automatic, manual: nil, now: now))
         XCTAssertEqual(
@@ -179,6 +179,46 @@ final class UsageExtrasTests: XCTestCase {
 
         XCTAssertNil(ProviderModule.renewalPresentation(automatic: automatic, manual: manual, now: now).manual)
         XCTAssertEqual(ProviderModule.renewalPresentation(automatic: automatic, manual: manual, now: cancellation).manual, manual)
+    }
+
+    @MainActor
+    func testConfirmedNonChatGPTBillingUsesManualRenewalInHoverAndRow() {
+        let automatic = SubscriptionRenewalInfo(renewsAt: now.addingTimeInterval(3600))
+        let manualDate = now.addingTimeInterval(86_400)
+        let expected = String(format: L("Renews %@"), manualDate.formatted(date: .abbreviated, time: .omitted))
+
+        for platform in [SubscriptionRenewal.Platform.apple, .google] {
+            var manual = SubscriptionRenewal(
+                anchorDate: manualDate, platform: platform, confirmedAt: Date(), remindDaysBefore: 0
+            )
+            XCTAssertEqual(SubscriptionRenewalInfo.hoverText(auto: automatic, manual: manual, now: now), expected)
+            let presentation = ProviderModule.renewalPresentation(automatic: automatic, manual: manual, now: now)
+            XCTAssertEqual(presentation.text, expected)
+            XCTAssertEqual(presentation.manual, manual)
+
+            manual.confirmedAt = nil
+            let unconfirmed = ProviderModule.renewalPresentation(automatic: automatic, manual: manual, now: now)
+            XCTAssertNil(unconfirmed.manual)
+            XCTAssertEqual(unconfirmed.text, SubscriptionRenewalInfo.hoverText(auto: automatic, manual: nil, now: now))
+        }
+    }
+
+    func testCancellationAndExpirySuppressManualRenewalReminder() {
+        let suite = "RenewalTrackerTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let renewal = SubscriptionRenewal(anchorDate: now, platform: .chatgpt, remindDaysBefore: 1)
+        let later = now.addingTimeInterval(3600)
+        var tracker = RenewalTracker(defaults: defaults)
+
+        for automatic in [
+            SubscriptionRenewalInfo(renewsAt: later, cancelsAt: later),
+            SubscriptionRenewalInfo(expiresAt: later),
+        ] {
+            XCTAssertNil(tracker.pendingNotification(providerID: "codex", renewal: renewal, automatic: automatic, now: now))
+        }
+        let active = SubscriptionRenewalInfo(renewsAt: later, expiresAt: later)
+        XCTAssertEqual(tracker.pendingNotification(providerID: "codex", renewal: renewal, automatic: active, now: now), now)
     }
 
     func testResetCreditCacheExpiresAfterFifteenMinutesAndDropsFailedResults() async {

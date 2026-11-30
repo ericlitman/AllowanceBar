@@ -286,16 +286,23 @@ struct CLIProxyClient: Sendable {
     static let renewalCache = CLIProxyLookupCache<SubscriptionRenewalInfo>()
     static let resetCreditsCache = CLIProxyLookupCache<[Date?]>(maxAge: 15 * 60, keepsLastValueOnFailure: false)
 
+    func codexLookupKey(for account: Account) -> String {
+        [config.identity, account.authIndex, account.chatgptAccountID ?? ""].joined(separator: "|")
+    }
+
     func codexRenewal(
         _ account: Account,
         accountCache: CLIProxyAccountCache,
+        forceRefresh: Bool = false,
+        waitForRefresh: Bool = true,
         cache: CLIProxyLookupCache<SubscriptionRenewalInfo> = renewalCache
     ) async -> SubscriptionRenewalInfo? {
         guard let id = account.chatgptAccountID, !id.isEmpty else { return nil }
         let url = URL(string: "https://chatgpt.com/backend-api/subscriptions")!
             .appending(queryItems: [URLQueryItem(name: "account_id", value: id)])
-        let key = [config.identity, account.authIndex, id].joined(separator: "|")
-        return await cache.value(for: key) {
+        return await cache.value(
+            for: codexLookupKey(for: account), recheck: forceRefresh, waitForRefresh: waitForRefresh
+        ) {
             guard let data = try? await codexDetails(account, url: url.absoluteString, accountCache: accountCache) else {
                 return nil
             }
@@ -307,10 +314,12 @@ struct CLIProxyClient: Sendable {
         _ account: Account,
         forceRefresh: Bool,
         accountCache: CLIProxyAccountCache,
+        waitForRefresh: Bool = true,
         cache: CLIProxyLookupCache<[Date?]> = resetCreditsCache
     ) async -> [Date?] {
-        let key = [config.identity, account.authIndex, account.chatgptAccountID ?? ""].joined(separator: "|")
-        return await cache.value(for: key, recheck: forceRefresh) {
+        return await cache.value(
+            for: codexLookupKey(for: account), recheck: forceRefresh, waitForRefresh: waitForRefresh
+        ) {
             let url = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
             guard let data = try? await codexDetails(account, url: url, accountCache: accountCache, headers: [
                 "OpenAI-Beta": "codex-1", "originator": "Codex Desktop",

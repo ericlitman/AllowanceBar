@@ -49,6 +49,15 @@ final class CodexAppServerTests: XCTestCase {
         XCTAssertNil(CodexAppServerClient.parseRateLimits(object))
     }
 
+    func testMalformedErrorMessageStillDecodesResponseIDAndError() throws {
+        let data = Data(#"{"id":3,"error":{"message":{"code":123}}}"#.utf8)
+        let header = try JSONDecoder().decode(CodexAppServerClient.ResponseHeader.self, from: data)
+
+        XCTAssertEqual(header.id, 3)
+        XCTAssertNotNil(header.error)
+        XCTAssertNil(header.error?.message)
+    }
+
     func testUsageMapping() {
         let reading = CodexAccountReading(
             email: "user@example.com",

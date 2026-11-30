@@ -46,6 +46,10 @@ extension SubscriptionRenewal {
         return calendar.dateComponents([.day], from: startNow, to: startRenewal).day ?? 0
     }
 
+    var overridesAutomaticRenewal: Bool {
+        platform != .chatgpt && !needsReconfirmation
+    }
+
     nonisolated var needsReconfirmation: Bool {
         guard let confirmedAt else { return true }
         let cutoff = Date().addingTimeInterval(-90 * 24 * 3600)
@@ -102,6 +106,9 @@ extension SubscriptionRenewalInfo {
         func label(_ format: String, _ date: Date) -> String {
             String(format: format, date.formatted(date: .abbreviated, time: .omitted))
         }
+        if let manual, manual.overridesAutomaticRenewal {
+            return label(L("Renews %@"), manual.nextRenewal(after: now))
+        }
         if let date = auto?.cancelsAt, date > now { return label(L("Cancels %@"), date) }
         if let date = auto?.renewsAt, date > now {
             let period: String?
@@ -112,7 +119,7 @@ extension SubscriptionRenewalInfo {
             }
             return [label(L("Renews %@"), date), period].compactMap { $0 }.joined(separator: " · ")
         }
-        if let date = auto?.expiresAt, date > now { return label(L("Expires %@"), date) }
+        if auto?.renewsAt == nil, let date = auto?.expiresAt, date > now { return label(L("Expires %@"), date) }
         return manual.map { label(L("Renews %@"), $0.nextRenewal(after: now)) }
     }
 }

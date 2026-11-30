@@ -178,9 +178,23 @@ enum CodexAppServerClient {
     }
 
     struct ResponseHeader: Decodable {
-        struct ResponseError: Decodable { let message: String? }
+        struct ResponseError { let message: String? }
+
+        private enum CodingKeys: CodingKey { case id, error }
+        private enum ErrorKeys: CodingKey { case message }
         let id: Int
         let error: ResponseError?
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.decode(Int.self, forKey: .id)
+            if fields.contains(.error), (try? fields.decodeNil(forKey: .error)) != true {
+                let details = try? fields.nestedContainer(keyedBy: ErrorKeys.self, forKey: .error)
+                error = ResponseError(message: try? details?.decode(String.self, forKey: .message))
+            } else {
+                error = nil
+            }
+        }
 
         var requiresAuthentication: Bool { error?.message?.contains("authentication required") == true }
     }
