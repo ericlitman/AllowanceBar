@@ -50,7 +50,7 @@ public enum StatusTable {
 
             if provider.apiUsage == nil, let balance = provider.balance {
                 let meaning = balance.kind == "remaining" ? "remaining" : "spent"
-                lines.append("  balance: \(balance.currency)\(formatAmount(balance.amount)) \(meaning)")
+                lines.append("  balance: \(balance.formattedAmount) \(meaning)")
             }
 
             if let asOf = provider.asOf {

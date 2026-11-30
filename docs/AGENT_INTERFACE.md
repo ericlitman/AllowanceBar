@@ -108,7 +108,7 @@ that provider, or all of them share one priority.
 | Field | Type | Description |
 |-------|------|-------------|
 | `amount` | `Number` | Balance or spend amount |
-| `currency` | `String` | Symbol prefix (e.g. `$`, `¥`) |
+| `currency` | `String` | Currency prefix (e.g. `$`, `¥`), or `credits` for Codex credit units |
 | `kind` | `String` | `remaining` or `spent` |
 
 ### Example

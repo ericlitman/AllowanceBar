@@ -86,7 +86,7 @@ final class CodexAppServerTests: XCTestCase {
         )
         let usage = CodexAppServerClient.usage(from: reading, now: Date())
         XCTAssertEqual(usage.balance?.remaining, 12.5)
-        XCTAssertEqual(usage.balance?.currencySymbol, "$")
+        XCTAssertEqual(usage.balance?.display, "12.50 credits")
     }
 
     func testCandidatePathsOrdering() {

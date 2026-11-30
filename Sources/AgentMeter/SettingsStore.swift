@@ -61,6 +61,14 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(nanoShowsPace, forKey: Keys.nanoShowsPace) }
     }
 
+    @Published var showsCodexCredits: Bool {
+        didSet { defaults.set(showsCodexCredits, forKey: Keys.showsCodexCredits) }
+    }
+
+    func showsBalance(for providerID: String) -> Bool {
+        showsCodexCredits || ProviderAccountConfig.baseProviderID(of: providerID) != "codex"
+    }
+
     /// Each account's place in CLIProxyAPI's order of use, in the dropdown
     /// and the Usage Details window.
     @Published var showsProxyPriority: Bool {
@@ -246,6 +254,7 @@ final class SettingsStore: ObservableObject {
         static let subscriptionRenewals = "subscriptionRenewals"
         static let compactMenuBar = "compactMenuBar"
         static let cliProxyLogins = "cliProxyLogins"
+        static let showsCodexCredits = "showsCodexCredits"
         static let localAccountEmails = "cliProxyLocalAccountEmails"
         static func mode(_ id: String) -> String { "provider.\(id).mode" }
         static func inMenuBar(_ id: String) -> String { "provider.\(id).inMenuBar" }
@@ -276,6 +285,7 @@ final class SettingsStore: ObservableObject {
             self.nanoShowsPace = showsPace
             defaults.set(showsPace, forKey: Keys.nanoShowsPace)
         }
+        self.showsCodexCredits = defaults.bool(forKey: Keys.showsCodexCredits)
         self.showsProxyPriority = defaults.object(forKey: Keys.showsProxyPriority) as? Bool ?? true
         self.nanoShowsProxyPriority = defaults.object(forKey: Keys.nanoShowsProxyPriority) as? Bool ?? true
         let storedBalanceThreshold = defaults.double(forKey: Keys.balanceNotificationThreshold)
