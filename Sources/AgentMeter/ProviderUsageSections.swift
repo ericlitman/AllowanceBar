@@ -197,7 +197,7 @@ struct ProviderModule: View {
     static func renewalPresentation(
         automatic: SubscriptionRenewalInfo?, manual: SubscriptionRenewal?, now: Date = .now
     ) -> (text: String?, manual: SubscriptionRenewal?) {
-        if manual?.overridesAutomaticRenewal != true,
+        if manual?.overridesAutomaticRenewal(at: now) != true,
            let text = SubscriptionRenewalInfo.hoverText(auto: automatic, manual: nil, now: now) {
             return (text, nil)
         }

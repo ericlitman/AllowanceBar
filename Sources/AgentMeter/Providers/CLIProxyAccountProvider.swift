@@ -127,12 +127,24 @@ struct CLIProxyAccountProvider: UsageProvider {
         }
     }
 
-    func codexRenewal() async -> SubscriptionRenewalInfo? {
+    func codexRenewal(forceRefresh: Bool) async -> SubscriptionRenewalInfo? {
+        guard let (client, account) = await codexAccount() else { return nil }
+        return await client.codexRenewal(account, accountCache: accountCache, forceRefresh: forceRefresh)
+    }
+
+    func codexDetails(forceRefresh: Bool) async -> (renewal: SubscriptionRenewalInfo?, credits: [Date?])? {
+        guard let (client, account) = await codexAccount() else { return nil }
+        async let renewal = client.codexRenewal(account, accountCache: accountCache, forceRefresh: forceRefresh)
+        async let credits = client.codexResetCredits(account, forceRefresh: forceRefresh, accountCache: accountCache)
+        return await (renewal, credits)
+    }
+
+    private func codexAccount() async -> (CLIProxyClient, CLIProxyClient.Account)? {
         guard login.kind == .codex, let config = proxyConfig() else { return nil }
         let client = CLIProxyClient(config: config, session: session)
         guard let accounts = try? await client.logins(cache: accountCache),
               let account = accounts.first(where: { !$0.disabled && login.matches($0) }) else { return nil }
-        return await client.codexRenewal(account, accountCache: accountCache)
+        return (client, account)
     }
 
     func fetch() async throws -> ProviderUsage {
@@ -405,8 +417,10 @@ actor CLIProxyLookupCache<Value: Sendable> {
         now: Date = Date(),
         recheck: Bool = false,
         waitForRefresh: Bool = true,
+        preferInFlight: Bool = false,
         lookup: @escaping @Sendable () async -> Value?
     ) async -> Value? {
+        if waitForRefresh, preferInFlight, let task = running[key] { return await task.value }
         if !recheck, let entry = entries[key], now < entry.nextCheck { return entry.value }
         let task: Task<Value?, Never>
         if let existing = running[key] {

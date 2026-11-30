@@ -19,6 +19,8 @@ private final class MockCLIProxyServer {
     var beforeExtendedUsageResponse: (@Sendable () async -> Void)?
     var codexDetailsStatus = 200
     var beforeCodexDetailsResponse: (@Sendable () async -> Void)?
+    var beforeRejectedManagementResponse: (@Sendable () async -> Void)?
+    var subscriptionBody = #"{"entitlement":{"renews_at":"2026-12-25T02:11:57+00:00","billing_period":"monthly"}}"#
     private(set) var directRequests: [URLRequest] = []
     /// Headers of every upstream answer the proxy passes on.
     var upstreamHeader: [String: [String]] = [:]
@@ -43,6 +45,8 @@ private final class MockCLIProxyServer {
         beforeExtendedUsageResponse = nil
         codexDetailsStatus = 200
         beforeCodexDetailsResponse = nil
+        beforeRejectedManagementResponse = nil
+        subscriptionBody = #"{"entitlement":{"renews_at":"2026-12-25T02:11:57+00:00","billing_period":"monthly"}}"#
         directRequests = []
         upstreamHeader = [:]
         mainQuota = ""
@@ -84,6 +88,7 @@ private final class MockCLIProxyServer {
         log.append("\(request.httpMethod ?? "GET") \(request.url?.host ?? "")\(path)")
         if path.hasPrefix("/v0/management/") {
             guard request.value(forHTTPHeaderField: "Authorization") == "Bearer mgmt-key" else {
+                if let beforeRejectedManagementResponse { beforeSending(beforeRejectedManagementResponse) }
                 return (401, Data(#"{"error":"invalid management key"}"#.utf8))
             }
         }
@@ -130,7 +135,7 @@ private final class MockCLIProxyServer {
                 if let beforeCodexDetailsResponse { beforeSending(beforeCodexDetailsResponse) }
                 status = call["auth_index"] as? String == "signed-out" ? 401 : codexDetailsStatus
                 upstream = url.contains("/backend-api/subscriptions?")
-                    ? #"{"entitlement":{"renews_at":"2026-12-25T02:11:57+00:00","billing_period":"monthly"}}"#
+                    ? subscriptionBody
                     : #"{"credits":[{"status":"available","expires_at":null}]}"#
             } else if url.contains("wham/usage") {
                 upstream = """
@@ -744,6 +749,28 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(accounts, [account])
     }
 
+    func testLateRejectionForOldKeyPreservesReplacementKeyBlock() async throws {
+        let oldKey = CLIProxyConfig(baseURL: config.baseURL, managementKey: "old-key", claudeEmails: [:])
+        let now = Date(timeIntervalSince1970: 1000)
+        for expected in [CLIProxyError.invalidKey, .tooManyAttempts] {
+            let cache = CLIProxyAccountCache()
+            await cache.record(expected, for: config, now: now)
+            await cache.record(CLIProxyError.invalidKey, for: oldKey, now: now)
+
+            for (key, error) in [(config, expected), (oldKey, CLIProxyError.invalidKey)] {
+                do {
+                    try await cache.check(key, now: now)
+                    XCTFail("Expected the key to stay blocked")
+                } catch let actual as CLIProxyError {
+                    XCTAssertEqual(actual, error)
+                }
+            }
+            if expected == .tooManyAttempts {
+                try await cache.check(config, now: now.addingTimeInterval(CLIProxyAccountCache.banWait))
+            }
+        }
+    }
+
     func testAccountsShareOneLoginList() async throws {
         let cache = CLIProxyAccountCache()
         let main = try makeProvider(expiresAt: 1, config: config, cache: cache)
@@ -1303,6 +1330,55 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), ["POST proxy.test/v0/management/api-call"])
     }
 
+    func testConcurrentCodexDetailsSendOnlyOneRequestWithARejectedKey() async throws {
+        let mock = MockCLIProxyURLProtocol.server
+        let response = ResponseGate()
+        mock.beforeRejectedManagementResponse = { await response.wait() }
+        defer { Task { await response.release() } }
+        let rejected = CLIProxyConfig(baseURL: config.baseURL, managementKey: "wrong-details-key", claudeEmails: [:])
+        let client = CLIProxyClient(config: rejected, session: session)
+        let accountCache = CLIProxyAccountCache()
+        let renewalCache = CLIProxyLookupCache<SubscriptionRenewalInfo>()
+        let creditCache = CLIProxyLookupCache<[Date?]>()
+        let accounts = (1...4).map { index in
+            CLIProxyClient.Account(
+                kind: .codex, authIndex: "login-\(index)", email: "codex-\(index)@example.com",
+                disabled: false, chatgptAccountID: "workspace-\(index)"
+            )
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            for account in accounts {
+                group.addTask {
+                    _ = await client.codexRenewal(
+                        account, accountCache: accountCache, waitForRefresh: false, cache: renewalCache
+                    )
+                }
+                group.addTask {
+                    _ = await client.codexResetCredits(
+                        account, forceRefresh: false, accountCache: accountCache, waitForRefresh: false, cache: creditCache
+                    )
+                }
+            }
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while mock.requestLog().isEmpty {
+            guard Date() < deadline else { return XCTFail("Missing rejected detail request") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await response.release()
+
+        for account in accounts {
+            let renewal = await client.codexRenewal(account, accountCache: accountCache, cache: renewalCache)
+            let credits = await client.codexResetCredits(
+                account, forceRefresh: false, accountCache: accountCache, cache: creditCache
+            )
+            XCTAssertNil(renewal)
+            XCTAssertTrue(credits.isEmpty)
+        }
+        XCTAssertEqual(mock.requestLog(), ["POST proxy.test/v0/management/api-call"])
+    }
+
     func testSignedOutCodexLoginDoesNotPoisonAnotherLoginInTheSameWorkspace() async {
         let client = CLIProxyClient(config: config, session: session)
         let accountCache = CLIProxyAccountCache()
@@ -1376,10 +1452,10 @@ final class CLIProxyTests: XCTestCase {
         }
         await fulfillment(of: [returned], timeout: 1)
         let deadline = Date().addingTimeInterval(2)
-        while mock.apiCalls().count < 3, Date() < deadline {
+        while mock.apiCalls().count < 2, Date() < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTAssertEqual(mock.apiCalls().count, 3)
+        XCTAssertEqual(mock.apiCalls().count, 2)
         await details.release()
 
         let usage = try await fetch.value
@@ -1397,15 +1473,58 @@ final class CLIProxyTests: XCTestCase {
     }
 
     @MainActor
-    func testProxyLoginsUpdateSnapshotWhileHiddenCodexRenewalIsPending() async throws {
+    func testColdProxyCodexRowPublishesBackgroundDetailsWithoutAnotherRefresh() async throws {
+        let suite = "CLIProxyTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let mock = MockCLIProxyURLProtocol.server
+        let details = ResponseGate()
+        mock.beforeCodexDetailsResponse = { await details.wait() }
+        defer { Task { await details.release() } }
+        let isolated = CLIProxyConfig(
+            baseURL: URL(string: "http://cold-codex-proxy.test:8317")!,
+            managementKey: config.managementKey, claudeEmails: [:]
+        )
+        var proxy = proxyRow(CLIProxyLoginKey(kind: .codex, email: "main@example.com", accountID: "acct-123"))
+        proxy.proxyConfig = { isolated }
+        let store = UsageStore(settings: settings, providers: [proxy])
+        let refreshStarted = store.lastRefreshed
+
+        let deadline = Date().addingTimeInterval(3)
+        while store.state(for: proxy.id).usage == nil || mock.apiCalls().count < 2 {
+            guard Date() < deadline else { return XCTFail("Missing usage or pending Codex detail request") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let initial = try XCTUnwrap(store.state(for: proxy.id).usage)
+        XCTAssertNil(initial.subscriptionRenewal)
+        XCTAssertTrue(initial.resetCreditExpirations.isEmpty)
+        await details.release()
+
+        while store.state(for: proxy.id).usage?.subscriptionRenewal == nil {
+            guard Date() < deadline else { return XCTFail("Missing background Codex details in the row") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let updated = try XCTUnwrap(store.state(for: proxy.id).usage)
+        XCTAssertEqual(updated.subscriptionRenewal?.billingPeriod, "monthly")
+        XCTAssertEqual(updated.resetCreditExpirations, [nil])
+        XCTAssertEqual(updated.windows, initial.windows)
+        XCTAssertEqual(store.lastRefreshed, refreshStarted)
+        XCTAssertEqual(mock.apiCalls().count, 3)
+    }
+
+    @MainActor
+    func testProxyLoginsUpdateSnapshotWhileLocalCodexReminderWaitsForCancellationDetails() async throws {
         let suite = "CLIProxyTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.agentAccessEnabled = true
+        settings.notificationsEnabled = true
         let snapshotURL = directory.appendingPathComponent("status.json")
         let local = LocalAccountStub(id: "codex", email: "main@example.com", planName: "Team")
         settings.localAccountEmails[local.id] = "main@example.com"
+        settings.setRenewal(SubscriptionRenewal(anchorDate: .now, platform: .chatgpt, remindDaysBefore: 2), for: local.id)
         let isolated = CLIProxyConfig(baseURL: URL(string: "http://local-proxy.test:8317")!,
                                       managementKey: config.managementKey, claudeEmails: [:])
         let client = CLIProxyClient(config: isolated, session: session)
@@ -1416,6 +1535,10 @@ final class CLIProxyTests: XCTestCase {
         var proxy = proxyRow(CLIProxyLoginKey(account: workspace), cache: accountCache)
         proxy.proxyConfig = { isolated }
         let mock = MockCLIProxyURLProtocol.server
+        let cancellation = Int(Date().addingTimeInterval(7 * 86_400).timeIntervalSince1970)
+        mock.subscriptionBody = """
+        {"entitlement":{"cancels_at":\(cancellation),"billing_period":"monthly"}}
+        """
         let logins = ResponseGate()
         let details = ResponseGate()
         mock.beforeAuthFilesResponse = { await logins.wait() }
@@ -1425,6 +1548,7 @@ final class CLIProxyTests: XCTestCase {
         let store = UsageStore(
             settings: settings, providers: [local, proxy], proxyClient: { client }, snapshotURL: snapshotURL
         )
+        store.notificationManager = NotificationManager(renewalDefaults: defaults)
         func snapshot() -> StatusSnapshot? {
             guard let data = try? Data(contentsOf: snapshotURL) else { return nil }
             return try? StatusJSON.decode(data)
@@ -1445,13 +1569,15 @@ final class CLIProxyTests: XCTestCase {
         }
         XCTAssertEqual(snapshot()?.providers.first?.proxyPriority?.priority, 1)
         XCTAssertNil(store.subscriptionRenewal(for: local))
+        XCTAssertNil(defaults.dictionary(forKey: "renewalTrackerState")?[local.id])
         await details.release()
 
         while store.subscriptionRenewal(for: local) == nil {
             guard Date() < deadline else { return XCTFail("Missing local renewal after the response") }
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTAssertEqual(store.subscriptionRenewal(for: local)?.billingPeriod, "monthly")
+        XCTAssertEqual(store.subscriptionRenewal(for: local)?.cancelsAt, Date(timeIntervalSince1970: Double(cancellation)))
+        XCTAssertNil(defaults.dictionary(forKey: "renewalTrackerState")?[local.id])
         XCTAssertEqual(mock.apiCalls().count, 1)
     }
 

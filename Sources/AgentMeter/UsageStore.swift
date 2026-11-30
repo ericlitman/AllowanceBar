@@ -299,20 +299,60 @@ final class UsageStore: ObservableObject {
         return login
     }
 
-    private func refreshLocalCodexRenewals() async {
+    private func refreshCodexDetails(forceRefresh: Bool, fetched: Set<String>) async {
         renewalRefresh += 1
         let generation = renewalRefresh
+        let visible = visibleProviders
         let logins = proxyLogins
-        let matched = Set(visibleProviders.compactMap { codexRenewalLogin(for: $0, among: logins) })
+        let matched = Set(visible.compactMap { codexRenewalLogin(for: $0, among: logins) })
+        let readyProxyIDs = Set(visible.compactMap { provider -> String? in
+            guard let row = provider as? CLIProxyAccountProvider, row.login.kind == .codex,
+                  case .ready = state(for: row.id) else { return nil }
+            return row.id
+        })
+
+        typealias Details = (
+            login: CLIProxyLoginKey, credentialGeneration: Int, renewal: SubscriptionRenewalInfo?, credits: [Date?]?
+        )
         var renewals: [CLIProxyLoginKey: SubscriptionRenewalInfo] = [:]
-        await withTaskGroup(of: (CLIProxyLoginKey, SubscriptionRenewalInfo?).self) { group in
-            for login in matched {
-                guard let row = providers.first(where: { $0.id == login.providerID }) as? CLIProxyAccountProvider else { continue }
-                group.addTask { (login, await row.codexRenewal()) }
+        await withTaskGroup(of: Details.self) { group in
+            for case let row as CLIProxyAccountProvider in providers {
+                let needsCredits = readyProxyIDs.contains(row.id)
+                guard needsCredits || matched.contains(row.login) else { continue }
+                let credentialGeneration = credentialGenerations[row.id, default: 0]
+                let recheck = forceRefresh && !fetched.contains(row.id)
+                group.addTask {
+                    if needsCredits {
+                        let details = await row.codexDetails(forceRefresh: recheck)
+                        return (row.login, credentialGeneration, details?.renewal, details?.credits)
+                    }
+                    return (row.login, credentialGeneration, await row.codexRenewal(forceRefresh: recheck), nil)
+                }
             }
-            for await (login, info) in group { renewals[login] = info }
+            for await details in group {
+                let id = details.login.providerID
+                guard renewalRefresh == generation,
+                      credentialGenerations[id, default: 0] == details.credentialGeneration,
+                      providers.contains(where: { ($0 as? CLIProxyAccountProvider)?.login == details.login }) else {
+                    continue
+                }
+                if matched.contains(details.login) { renewals[details.login] = details.renewal }
+                if let credits = details.credits, case .ready(var current) = state(for: id),
+                   current.subscriptionRenewal != details.renewal || current.resetCreditExpirations != credits {
+                    current.subscriptionRenewal = details.renewal
+                    current.resetCreditExpirations = credits
+                    states[id] = .ready(current)
+                }
+            }
         }
-        if renewalRefresh == generation, codexRenewals != renewals { codexRenewals = renewals }
+        guard renewalRefresh == generation else { return }
+        if codexRenewals != renewals { codexRenewals = renewals }
+        for provider in visibleProviders
+        where ProviderAccountConfig.baseProviderID(of: provider.id) == "codex" && settings.renewal(for: provider.id) != nil {
+            notificationManager.notifyRenewalIfNeeded(
+                provider: provider, settings: settings, automaticRenewal: subscriptionRenewal(for: provider)
+            )
+        }
     }
 
     func state(for providerID: String) -> ProviderState {
@@ -327,6 +367,7 @@ final class UsageStore: ObservableObject {
 
     /// Same as `credentialDidChange(for:)` for several providers, with one refresh.
     func credentialsDidChange(for providerIDs: [String]) {
+        renewalRefresh += 1
         for providerID in providerIDs {
             credentialGenerations[providerID, default: 0] += 1
             states[providerID] = .loading
@@ -350,11 +391,11 @@ final class UsageStore: ObservableObject {
             if change.rows {
                 await fetchVisible(skipping: &fetched, forceRefresh: forceRefresh)
             }
-            Task { await self.refreshLocalCodexRenewals() }
             // New rows or new places in the proxy's order.
             if change.rows || change.priorities {
                 StatusSnapshotWriter.writeIfEnabled(store: self, settings: settings, to: snapshotURL)
             }
+            Task { await self.refreshCodexDetails(forceRefresh: forceRefresh, fetched: fetched) }
         }
     }
 
@@ -413,10 +454,17 @@ final class UsageStore: ObservableObject {
                settings.localAccountEmails[provider.id] != email {
                 settings.localAccountEmails[provider.id] = email
             }
+            let automaticRenewal = subscriptionRenewal(for: provider)
+            let deferManualRenewal = automaticRenewal == nil && settings.renewal(for: provider.id) != nil && (
+                (provider as? CLIProxyAccountProvider)?.login.kind == .codex
+                    || codexRenewalLogin(for: provider, among: proxyLogins) != nil
+            )
             notificationManager.notifyIfNeeded(
                 provider: provider,
                 usage: usage,
-                settings: settings
+                settings: settings,
+                automaticRenewal: automaticRenewal,
+                deferManualRenewal: deferManualRenewal
             )
         } catch {
             guard credentialGenerations[provider.id, default: 0] == generation,

@@ -88,29 +88,60 @@ actor CLIProxyAccountCache {
     }
 
     private struct Block {
-        let identity: String
         let error: CLIProxyError
-        /// Nil: until the address or key changes.
         let until: Date?
     }
 
     private var entry: Entry?
-    private var block: Block?
+    private var blocks: [String: Block] = [:]
+    private var codexDetailWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
     func check(_ config: CLIProxyConfig, now: Date = Date()) throws {
-        if let block, block.identity == config.identity, block.until.map({ now < $0 }) ?? true {
-            throw block.error
+        let identity = config.identity
+        guard let block = blocks[identity] else { return }
+        if let until = block.until, until <= now {
+            blocks[identity] = nil
+            return
         }
+        throw block.error
     }
 
     func record(_ error: Error, for config: CLIProxyConfig, now: Date = Date()) {
         switch error as? CLIProxyError {
         case .invalidKey?:
-            block = Block(identity: config.identity, error: .invalidKey, until: nil)
+            blocks[config.identity] = Block(error: .invalidKey, until: nil)
         case .tooManyAttempts?:
-            block = Block(identity: config.identity, error: .tooManyAttempts, until: now.addingTimeInterval(Self.banWait))
+            blocks[config.identity] = Block(error: .tooManyAttempts, until: now.addingTimeInterval(Self.banWait))
         default:
             break
+        }
+    }
+
+    func withCodexDetailsSlot<T: Sendable>(
+        for config: CLIProxyConfig,
+        operation: @Sendable () async throws -> T
+    ) async throws -> T {
+        let identity = config.identity
+        if codexDetailWaiters[identity] == nil {
+            codexDetailWaiters[identity] = []
+        } else {
+            await withCheckedContinuation { codexDetailWaiters[identity, default: []].append($0) }
+        }
+        defer {
+            if let waiter = codexDetailWaiters[identity]?.first {
+                codexDetailWaiters[identity]?.removeFirst()
+                waiter.resume()
+            } else {
+                codexDetailWaiters[identity] = nil
+            }
+        }
+
+        try check(config)
+        do {
+            return try await operation()
+        } catch {
+            record(error, for: config)
+            throw error
         }
     }
 
@@ -131,7 +162,7 @@ actor CLIProxyAccountCache {
         entry = Entry(identity: identity, started: now, task: task)
         do {
             let accounts = try await task.value
-            if force, block?.identity == identity { block = nil }
+            if force { blocks[identity] = nil }
             return accounts
         } catch {
             // Failures are never shared with later refreshes.
@@ -301,7 +332,7 @@ struct CLIProxyClient: Sendable {
         let url = URL(string: "https://chatgpt.com/backend-api/subscriptions")!
             .appending(queryItems: [URLQueryItem(name: "account_id", value: id)])
         return await cache.value(
-            for: codexLookupKey(for: account), recheck: forceRefresh, waitForRefresh: waitForRefresh
+            for: codexLookupKey(for: account), recheck: forceRefresh, waitForRefresh: waitForRefresh, preferInFlight: true
         ) {
             guard let data = try? await codexDetails(account, url: url.absoluteString, accountCache: accountCache) else {
                 return nil
@@ -318,7 +349,7 @@ struct CLIProxyClient: Sendable {
         cache: CLIProxyLookupCache<[Date?]> = resetCreditsCache
     ) async -> [Date?] {
         return await cache.value(
-            for: codexLookupKey(for: account), recheck: forceRefresh, waitForRefresh: waitForRefresh
+            for: codexLookupKey(for: account), recheck: forceRefresh, waitForRefresh: waitForRefresh, preferInFlight: true
         ) {
             let url = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
             guard let data = try? await codexDetails(account, url: url, accountCache: accountCache, headers: [
@@ -331,20 +362,15 @@ struct CLIProxyClient: Sendable {
     private func codexDetails(
         _ account: Account, url: String, accountCache: CLIProxyAccountCache, headers: [String: String] = [:]
     ) async throws -> Data {
-        var header = headers
-        header["Accept"] = "application/json"
-        header["User-Agent"] = Self.codexUserAgent
-        header["Chatgpt-Account-Id"] = account.chatgptAccountID
-        try await accountCache.check(config)
-        let result: APICallResponse
-        do {
-            result = try await apiCall(authIndex: account.authIndex, method: "GET", url: url, header: header,
-                                       timeout: Self.planTimeout)
-        } catch {
-            await accountCache.record(error, for: config)
-            throw error
+        try await accountCache.withCodexDetailsSlot(for: config) {
+            var header = headers
+            header["Accept"] = "application/json"
+            header["User-Agent"] = Self.codexUserAgent
+            header["Chatgpt-Account-Id"] = account.chatgptAccountID
+            let result = try await apiCall(authIndex: account.authIndex, method: "GET", url: url, header: header,
+                                           timeout: Self.planTimeout)
+            return try Self.upstreamBody(result)
         }
-        return try Self.upstreamBody(result)
     }
 
     /// Antigravity quota groups. Google serves them from several hosts; like

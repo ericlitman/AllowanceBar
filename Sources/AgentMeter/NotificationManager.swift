@@ -159,11 +159,9 @@ struct RenewalTracker {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Date? {
-        if let automatic, automatic.cancelsAt != nil || (automatic.renewsAt == nil && automatic.expiresAt != nil) {
-            return nil
-        }
-        let nextRenewalDate = renewal.nextRenewal(after: now, calendar: calendar)
-        guard let reminderDate = renewal.reminderDate(for: nextRenewalDate, calendar: calendar) else {
+        guard let nextRenewalDate = SubscriptionRenewalInfo.effectiveRenewalDate(
+            auto: automatic, manual: renewal, now: now, calendar: calendar
+        ), let reminderDate = renewal.reminderDate(for: nextRenewalDate, calendar: calendar) else {
             return nil
         }
         guard now >= reminderDate else { return nil }
@@ -183,14 +181,20 @@ struct RenewalTracker {
 @MainActor
 final class NotificationManager {
     private var tracker = ThresholdTracker()
-    private var renewalTracker = RenewalTracker()
+    private var renewalTracker: RenewalTracker
     private var paceTracker = PaceTracker()
     private var authorizationRequested = false
+
+    init(renewalDefaults: UserDefaults = .standard) {
+        renewalTracker = RenewalTracker(defaults: renewalDefaults)
+    }
 
     func notifyIfNeeded(
         provider: any UsageProvider,
         usage: ProviderUsage,
-        settings: SettingsStore
+        settings: SettingsStore,
+        automaticRenewal: SubscriptionRenewalInfo?,
+        deferManualRenewal: Bool
     ) {
         if settings.paceNotificationsEnabled {
             for window in paceTracker.alerts(providerID: provider.id, usage: usage) {
@@ -218,11 +222,24 @@ final class NotificationManager {
             postBalanceNotification(provider: provider, balance: balance)
         }
 
-        if let renewal = settings.renewal(for: provider.id),
+        if !deferManualRenewal {
+            notifyRenewalIfNeeded(
+                provider: provider, settings: settings, automaticRenewal: automaticRenewal ?? usage.subscriptionRenewal
+            )
+        }
+    }
+
+    func notifyRenewalIfNeeded(
+        provider: any UsageProvider,
+        settings: SettingsStore,
+        automaticRenewal: SubscriptionRenewalInfo?
+    ) {
+        if settings.notificationsEnabled,
+           let renewal = settings.renewal(for: provider.id),
            let renewalDate = renewalTracker.pendingNotification(
                providerID: provider.id,
                renewal: renewal,
-               automatic: usage.subscriptionRenewal
+               automatic: automaticRenewal
            ) {
             postRenewalNotification(
                 provider: provider,

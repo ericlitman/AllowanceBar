@@ -46,13 +46,17 @@ extension SubscriptionRenewal {
         return calendar.dateComponents([.day], from: startNow, to: startRenewal).day ?? 0
     }
 
-    var overridesAutomaticRenewal: Bool {
-        platform != .chatgpt && !needsReconfirmation
+    func overridesAutomaticRenewal(at now: Date) -> Bool {
+        platform != .chatgpt && !needsReconfirmation(at: now)
     }
 
     nonisolated var needsReconfirmation: Bool {
+        needsReconfirmation(at: .now)
+    }
+
+    nonisolated private func needsReconfirmation(at now: Date) -> Bool {
         guard let confirmedAt else { return true }
-        let cutoff = Date().addingTimeInterval(-90 * 24 * 3600)
+        let cutoff = now.addingTimeInterval(-90 * 24 * 3600)
         return confirmedAt < cutoff
     }
 
@@ -91,26 +95,55 @@ extension SubscriptionRenewalInfo: Decodable {
             billingPeriod = try? details.decode(String.self, forKey: .billing_period)
         }
         if renewsAt == nil && expiresAt == nil && cancelsAt == nil {
-            guard let until = date(top, .active_until) else {
+            guard let until = date(top, .active_until),
+                  let willRenew = try? top.decode(Bool.self, forKey: .will_renew) else {
                 throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
-                                                        debugDescription: "Missing subscription dates"))
+                                                        debugDescription: "Missing subscription date or renewal status"))
             }
             expiresAt = until
-            if (try? top.decode(Bool.self, forKey: .will_renew)) == true { renewsAt = until }
+            if willRenew { renewsAt = until }
         }
     }
 }
 
 extension SubscriptionRenewalInfo {
+    private enum BillingEvent {
+        case cancellation(Date)
+        case renewal(Date)
+        case expiry(Date)
+    }
+
+    private func upcomingBillingEvent(after now: Date) -> BillingEvent? {
+        if let cancelsAt, cancelsAt > now { return .cancellation(cancelsAt) }
+        if let renewsAt, renewsAt > now { return .renewal(renewsAt) }
+        if renewsAt == nil, let expiresAt, expiresAt > now { return .expiry(expiresAt) }
+        return nil
+    }
+
+    static func effectiveRenewalDate(
+        auto: Self?,
+        manual: SubscriptionRenewal,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> Date? {
+        if !manual.overridesAutomaticRenewal(at: now), let event = auto?.upcomingBillingEvent(after: now) {
+            if case .renewal(let date) = event { return date }
+            return nil
+        }
+        return manual.nextRenewal(after: now, calendar: calendar)
+    }
+
     static func hoverText(auto: Self?, manual: SubscriptionRenewal?, now: Date = .now) -> String? {
         func label(_ format: String, _ date: Date) -> String {
             String(format: format, date.formatted(date: .abbreviated, time: .omitted))
         }
-        if let manual, manual.overridesAutomaticRenewal {
+        if let manual, manual.overridesAutomaticRenewal(at: now) {
             return label(L("Renews %@"), manual.nextRenewal(after: now))
         }
-        if let date = auto?.cancelsAt, date > now { return label(L("Cancels %@"), date) }
-        if let date = auto?.renewsAt, date > now {
+        switch auto?.upcomingBillingEvent(after: now) {
+        case .cancellation(let date):
+            return label(L("Cancels %@"), date)
+        case .renewal(let date):
             let period: String?
             switch auto?.billingPeriod?.lowercased() {
             case "monthly": period = L("Monthly")
@@ -118,8 +151,10 @@ extension SubscriptionRenewalInfo {
             default: period = auto?.billingPeriod
             }
             return [label(L("Renews %@"), date), period].compactMap { $0 }.joined(separator: " · ")
+        case .expiry(let date):
+            return label(L("Expires %@"), date)
+        case nil:
+            return manual.map { label(L("Renews %@"), $0.nextRenewal(after: now)) }
         }
-        if auto?.renewsAt == nil, let date = auto?.expiresAt, date > now { return label(L("Expires %@"), date) }
-        return manual.map { label(L("Renews %@"), $0.nextRenewal(after: now)) }
     }
 }
