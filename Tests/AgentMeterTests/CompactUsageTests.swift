@@ -105,9 +105,10 @@ final class CompactUsageTests: XCTestCase {
         let session = UsageWindow(
             label: "Session", usedPercent: 40, resetsAt: now.addingTimeInterval(420), duration: 600
         )
+        let failFast = LockedFlag()
         let store = UsageStore(settings: settings, providers: [
             CompactProvider(id: "steady", windows: [weekly]),
-            CompactProvider(id: "fast", windows: [weekly, session]),
+            CompactProvider(id: "fast", windows: [weekly, session], shouldFail: { failFast.value }),
         ])
 
         let deadline = Date().addingTimeInterval(3)
@@ -141,6 +142,18 @@ final class CompactUsageTests: XCTestCase {
         XCTAssertEqual(laterMenu.map(\.severity), [.normal])
         XCTAssertEqual(store.worstMenuBarSeverity(at: later), .normal)
         XCTAssertEqual(store.menuBarAccessibilityDescription(at: later), "Allowance Bar. Compact provider: 60% used")
+
+        failFast.value = true
+        store.refresh()
+        let staleDeadline = Date().addingTimeInterval(3)
+        while case .ready = store.states["fast"] {
+            guard Date() < staleDeadline else { return XCTFail("fast provider did not turn stale") }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let staleMenu = store.menuBarEntries(at: now)
+        XCTAssertEqual(staleMenu.map(\.providerID), ["steady"])
+        XCTAssertEqual(staleMenu.map(\.text), ["C 60%"])
+        XCTAssertEqual(staleMenu.map(\.severity), [.normal])
     }
 
     @MainActor
@@ -198,15 +211,26 @@ final class CompactUsageTests: XCTestCase {
     }
 }
 
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool {
+        get { lock.withLock { flag } }
+        set { lock.withLock { flag = newValue } }
+    }
+}
+
 private struct CompactProvider: UsageProvider {
     let id: String
     let windows: [UsageWindow]
+    let shouldFail: @Sendable () -> Bool
     var displayName: String { "Compact provider" }
     var shortCode: String { "C" }
     var isDetected: Bool { true }
-    init(id: String, windows: [UsageWindow]) {
+    init(id: String, windows: [UsageWindow], shouldFail: @escaping @Sendable () -> Bool = { false }) {
         self.id = id
         self.windows = windows
+        self.shouldFail = shouldFail
     }
 
     init(id: String, usedPercent: Double, secondPercent: Double? = nil) {
@@ -219,6 +243,7 @@ private struct CompactProvider: UsageProvider {
     }
 
     func fetch() async throws -> ProviderUsage {
+        if shouldFail() { throw URLError(.notConnectedToInternet) }
         return ProviderUsage(planName: "Test", windows: windows, asOf: Date())
     }
 }

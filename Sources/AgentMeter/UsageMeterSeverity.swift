@@ -4,6 +4,7 @@ enum UsageMeterSeverity: Comparable {
     case normal, warning, critical
 
     nonisolated static func forWindow(_ window: UsageWindow, now: Date = Date()) -> Self {
+        if let resetsAt = window.resetsAt, resetsAt <= now { return .normal }
         let severity = forPercent(window.usedPercent)
         if severity != .critical, let pace = window.pace(now: now) {
             return pace == .ahead && window.usedPercent >= 25 ? .warning : .normal

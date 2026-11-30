@@ -608,9 +608,14 @@ final class UsageStore: ObservableObject {
         var firstBalance: (any UsageProvider)?
 
         for provider in providers {
-            guard let usage = state(for: provider.id).usage else { continue }
-            if let window = usage.mostSevereWindow(now: now) {
+            let providerState = state(for: provider.id)
+            guard let usage = providerState.usage else { continue }
+            if case .ready = providerState, let window = usage.mostSevereWindow(now: now) {
                 let rank = (window.severity(now: now), window.usedPercent)
+                if let best, best.rank >= rank { continue }
+                best = (provider, rank)
+            } else if let window = usage.worstWindow {
+                let rank: (UsageMeterSeverity, Double) = (.normal, window.usedPercent)
                 if let best, best.rank >= rank { continue }
                 best = (provider, rank)
             } else if usage.balance != nil, firstBalance == nil {

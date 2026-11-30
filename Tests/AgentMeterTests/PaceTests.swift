@@ -185,4 +185,11 @@ final class PaceTests: XCTestCase {
         defaults.set(true, forKey: "nanoShowsPace")
         XCTAssertTrue(SettingsStore(defaults: defaults).nanoShowsPace)
     }
+
+    func testExpiredCachedWindowDoesNotWarnAfterReset() {
+        let expired80 = UsageWindow(label: "Weekly", usedPercent: 80, resetsAt: now.addingTimeInterval(-1), duration: week)
+        let expired95 = UsageWindow(label: "Weekly", usedPercent: 95, resetsAt: now, duration: week)
+        XCTAssertEqual(UsageMeterSeverity.forWindow(expired80, now: now), .normal)
+        XCTAssertEqual(UsageMeterSeverity.forWindow(expired95, now: now), .normal)
+    }
 }
