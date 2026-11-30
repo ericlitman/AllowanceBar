@@ -415,8 +415,9 @@ Gotchas:
   within `schemaVersion` 1; update docs/AGENT_INTERFACE.md tables and the
   fixture test in the same change.
 - Accessibility: every new meter/row is one accessibility element with a
-  label + value; severity is never color-only (`UsageMeterSeverity`); state
-  changes post `AccessibilityNotification.Announcement`.
+  label + value; severity carries VoiceOver qualifiers and shows warning/critical
+  symbols when macOS Differentiate Without Color is enabled (`UsageMeterSeverity`);
+  state changes post `AccessibilityNotification.Announcement`.
 - Delegation pattern that has worked: spec bounded implementation tasks to a
   subagent, then review every diff, run the suite, and live-test against the
   installed app before releasing. Subagents sometimes create a stray branch

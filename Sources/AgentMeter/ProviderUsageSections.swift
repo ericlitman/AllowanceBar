@@ -31,9 +31,9 @@ struct ProviderUsageSections: View {
                 }
             case .window:
                 let columns = Self.columns(for: groups, states: store)
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
                     ForEach(columns.indices, id: \.self) { index in
-                        VStack(spacing: 10) {
+                        VStack(spacing: 8) {
                             ForEach(columns[index]) { module(for: $0) }
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
@@ -104,16 +104,16 @@ struct ProviderModule: View {
 
     private func singleAccount(_ provider: any UsageProvider) -> some View {
         let state = state(for: provider)
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 8) {
-                ProviderBadge(provider: provider, size: 20)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
+                ProviderBadge(provider: provider, size: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     title(provider.displayName, url: provider.dashboardURL)
                     if let codex = provider as? CodexProvider,
                        !codex.isPrimary,
                        let email = codex.accountEmail {
                         Text(email)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -140,9 +140,9 @@ struct ProviderModule: View {
         let usages = group.members.map { state(for: $0).usage }
         let sharedPlan = ProviderGroup.sharedPlan(of: usages)
         let labels = group.accountLabels(emails: emails)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                ProviderBadge(providerID: group.baseID, shortCode: group.baseShortCode, size: 20)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
+                ProviderBadge(providerID: group.baseID, shortCode: group.baseShortCode, size: 18)
                 title(group.baseName, url: group.members.lazy.compactMap(\.dashboardURL).first)
                 Spacer(minLength: 4)
                 if let sharedPlan {
@@ -150,6 +150,9 @@ struct ProviderModule: View {
                 }
             }
             ForEach(group.members, id: \.id) { provider in
+                if provider.id != group.members.first?.id {
+                    Color.platterEdge.frame(height: 0.5).accessibilityHidden(true)
+                }
                 let label = labels[provider.id]
                 AccountBlock(
                     provider: provider,
@@ -187,7 +190,7 @@ struct ProviderModule: View {
     @ViewBuilder
     private func title(_ name: String, url: URL?) -> some View {
         let text = Text(name)
-            .font(.system(size: 13.5, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.primary)
             .lineLimit(1)
         if let url {
@@ -213,10 +216,10 @@ private struct AccountBlock: View {
     @ObservedObject var settings: SettingsStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(name)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(1)
@@ -225,7 +228,7 @@ private struct AccountBlock: View {
                 }
                 if let detail {
                     Text(detail)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -301,13 +304,13 @@ struct ProxyPriorityCapsule: View {
     var body: some View {
         Label(priority.label, systemImage: "arrow.triangle.branch")
             .labelStyle(.titleAndIcon)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 10.5, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
             .overlay(Capsule().strokeBorder(Color.platterEdge, lineWidth: 1))
             .help(priority.explanation)
             .accessibilityElement(children: .ignore)
@@ -378,7 +381,7 @@ struct UsageMetersView: View {
     static let asOfThreshold: TimeInterval = 6 * 60
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             if usage.windows.isEmpty && usage.balance == nil && usage.apiUsage == nil {
                 Text(usage.note ?? L("No usage data"))
                     .font(.callout.weight(.medium))
@@ -404,44 +407,40 @@ struct UsageMetersView: View {
 
     @ViewBuilder
     private var limits: some View {
-        let meters = ForEach(usage.windows, id: \.label) { window in
-            WindowMeter(providerName: providerName, window: window, settings: settings)
-        }
-        if usage.windows.count > 1 {
-            // Three limits (Claude's 5h, week and Fable) share one row, with
-            // each reset under its bar. Otherwise two limits per row when
-            // they fit, and one per row for long model names.
-            ViewThatFits(in: .horizontal) {
-                if usage.windows.count == 3 {
-                    Grid(alignment: .leading, horizontalSpacing: 12) {
-                        GridRow(alignment: .top) {
-                            ForEach(usage.windows, id: \.label) { window in
-                                WindowMeter(providerName: providerName, window: window, settings: settings, resetBelow: true)
-                            }
-                        }
-                    }
-                }
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-                    ForEach(Array(stride(from: 0, to: usage.windows.count, by: 2)), id: \.self) { start in
-                        GridRow(alignment: .top) {
-                            WindowMeter(providerName: providerName, window: usage.windows[start], settings: settings)
-                            if start + 1 < usage.windows.count {
-                                WindowMeter(providerName: providerName, window: usage.windows[start + 1], settings: settings)
-                            } else {
-                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                            }
-                        }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 9) { meters }
-            }
-        } else {
-            // A single limit keeps half the width, like its neighbors.
-            HStack(spacing: 14) {
-                meters
+        let windows = usage.windows
+        if windows.count == 1, let window = windows.first {
+            HStack(spacing: 12) {
+                meter(window)
                 Color.clear.frame(height: 1)
             }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                if windows.count == 3 {
+                    grid(windows, columns: 3, resetBelow: true)
+                }
+                grid(windows, columns: 2, resetBelow: false)
+                grid(windows, columns: 2, resetBelow: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(windows.indices, id: \.self) { meter(windows[$0]) }
+                }
+            }
         }
+    }
+
+    private func grid(_ windows: [UsageWindow], columns: Int, resetBelow: Bool) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+            ForEach(Array(stride(from: 0, to: windows.count, by: columns)), id: \.self) { start in
+                GridRow(alignment: .top) {
+                    ForEach(start..<min(start + columns, windows.count), id: \.self) { index in
+                        meter(windows[index], resetBelow: resetBelow)
+                    }
+                }
+            }
+        }
+    }
+
+    private func meter(_ window: UsageWindow, resetBelow: Bool = false) -> some View {
+        WindowMeter(providerName: providerName, window: window, settings: settings, resetBelow: resetBelow)
     }
 }
 
@@ -515,14 +514,15 @@ private struct BalanceRow: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
                 Text(balance.kind == .remaining ? L("Balance") : L("Usage"))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 SeverityValueLabel(
                     text: balance.display,
                     symbolName: isLowBalance ? UsageMeterSeverity.warning.symbolName : nil,
                     tint: isLowBalance ? Color.warningText : nil,
                     plainColor: balance.kind == .spent ? .secondary : .primary,
-                    font: .meterValue(size: 15)
+                    font: .meterValue(size: 13, weight: .semibold)
                 )
             }
             if balance.kind == .remaining, let used = balance.used {
@@ -564,12 +564,14 @@ private struct WindowMeter: View {
     }
 
     private func meter(at now: Date) -> some View {
+        let severity = window.severity(now: now)
         let pace = settings.showsPace ? window.pace(now: now) : nil
         let reset = window.compactReset(style: settings.resetTimeStyle, prefixed: false, now: now)
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(window.shortLabel)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
                 if !resetBelow {
@@ -577,15 +579,14 @@ private struct WindowMeter: View {
                 }
                 Spacer(minLength: 4)
                 SeverityValueLabel(
-                    // "% left" or "% used" comes from the Display setting and
-                    // is spoken; the bare percent keeps two limits per row.
-                    text: settings.countDirection.percentLabel(window.usedPercent, menuBar: true),
+                    text: window.menuLabel(direction: settings.countDirection, showsPace: false),
                     symbolName: severity.symbolName,
-                    tint: severity.textColor
+                    tint: severity.textColor,
+                    font: .meterValue(size: 12, weight: .semibold)
                 )
             }
             UsageMeterBar(
-                percent: progressValue,
+                percent: settings.countDirection.displayPercent(window.usedPercent),
                 severity: severity,
                 paceMarkerPercent: settings.showsPace
                     ? settings.countDirection.paceMarkerPercent(for: window, now: now)
@@ -597,8 +598,10 @@ private struct WindowMeter: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(meterAccessibilityLabel)
-        .accessibilityValue(meterAccessibilityValue(at: now))
-        .help(tooltip(pace: pace, now: now))
+        .accessibilityValue(window.accessibilityValue(
+            direction: settings.countDirection, resetStyle: settings.resetTimeStyle, pace: pace, now: now
+        ))
+        .help(window.tooltip(pace: pace, direction: settings.countDirection, now: now))
     }
 
     @ViewBuilder
@@ -607,53 +610,40 @@ private struct WindowMeter: View {
             HStack(spacing: 3) {
                 if let reset {
                     Text(reset)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 10.5))
                         .monospacedDigit()
                 }
                 if let pace {
                     Image(systemName: pace.symbolName)
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 8, weight: .medium))
                 }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.tertiary)
             .lineLimit(1)
             .fixedSize()
         }
     }
 
-    private var progressValue: Double {
-        settings.countDirection.displayPercent(window.usedPercent)
-    }
-
-    private var severity: UsageMeterSeverity {
-        UsageMeterSeverity.forUsedPercent(window.usedPercent)
-    }
-
     private var meterAccessibilityLabel: String {
         String(format: L("%@, %@"), providerName, window.label)
     }
+}
 
-    /// The full reset sentence and, with pace on, how the limit is pacing.
-    private func tooltip(pace: UsagePace?, now: Date) -> String {
-        let parts = [
-            window.resetDescription(style: .absolute, now: now),
-            pace.map { PaceDescription.tooltip(pace: $0, window: window, direction: settings.countDirection, now: now) },
-        ]
-        return parts.compactMap { $0 }.joined(separator: "\n")
+extension UsageWindow {
+    func tooltip(pace: UsagePace?, direction: CountDirection, now: Date) -> String {
+        [
+            resetDescription(style: .absolute, now: now),
+            pace.map { PaceDescription.tooltip(pace: $0, window: self, direction: direction, now: now) },
+        ].compactMap { $0 }.joined(separator: "\n")
     }
 
-    private func meterAccessibilityValue(at now: Date) -> String {
-        var value = settings.countDirection.accessibilityPercentPhrase(window.usedPercent)
-        if let reset = window.resetDescription(style: settings.resetTimeStyle, now: now) {
-            value = "\(value), \(reset)"
-        }
-        if let qualifier = severity.qualifier {
-            value = MenuBarAccessibilitySummary.appendQualifier(value, qualifier)
-        }
-        if settings.showsPace, let pace = window.pace(now: now) {
-            value = "\(value), \(pace.phrase)"
-        }
-        return value
+    func accessibilityValue(direction: CountDirection, resetStyle: ResetTimeStyle, pace: UsagePace?, now: Date) -> String {
+        [
+            direction.accessibilityPercentPhrase(usedPercent),
+            resetDescription(style: resetStyle, now: now),
+            severity(now: now).qualifier,
+            pace?.phrase,
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

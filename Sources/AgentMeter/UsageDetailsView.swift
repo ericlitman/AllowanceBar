@@ -99,13 +99,14 @@ struct UsageDetailsView: View {
             case .nano, .nanoVertical:
                 // Pace arrows depend on the time, not only on refreshes, so
                 // redraw every 30 seconds like the meters.
-                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                TimelineView(.periodic(from: .now, by: 30)) { context in
                     NanoUsageView(
-                        entries: settings.usageDetailsNanoVertical ? [] : store.nanoEntries,
-                        meterEntries: settings.usageDetailsNanoVertical ? store.nanoMeterEntries : [],
+                        now: context.date,
+                        entries: settings.usageDetailsNanoVertical ? [] : store.nanoEntries(at: context.date),
+                        meterEntries: settings.usageDetailsNanoVertical ? store.nanoMeterEntries(at: context.date) : [],
                         vertical: settings.usageDetailsNanoVertical,
                         anchorsLeft: nanoAnchorsLeft,
-                        accessibilityDescription: store.nanoAccessibilityDescription,
+                        accessibilityDescription: store.nanoAccessibilityDescription(at: context.date),
                         settings: settings,
                         isPointerInside: isPointerInside,
                         close: { dismissWindow(id: "usage-details") }
@@ -409,6 +410,7 @@ private struct CompactUsageView: View {
 /// always with VoiceOver, the window controls appear above the text.
 /// Dragging anywhere else moves it.
 private struct NanoUsageView: View {
+    let now: Date
     let entries: [MenuBarEntry]
     let meterEntries: [NanoMeterEntry]
     let vertical: Bool
@@ -462,8 +464,6 @@ private struct NanoUsageView: View {
         .controlSize(.small)
     }
 
-    /// Same text as the menu bar title. Warning and critical entries take
-    /// their severity color and symbol; severity is never shown by color alone.
     private var line: some View {
         HStack(spacing: 8) {
             ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
@@ -497,7 +497,7 @@ private struct NanoUsageView: View {
                 if index > 0 {
                     Divider().frame(width: 22)
                 }
-                NanoMeterStack(entry: entry, settings: settings)
+                NanoMeterStack(entry: entry, now: now, settings: settings)
             }
         }
         .lineLimit(1)
@@ -517,10 +517,10 @@ private struct NanoUsageView: View {
 /// pace arrow, and its place in CLIProxyAPI's order.
 private struct NanoMeterStack: View {
     let entry: NanoMeterEntry
+    let now: Date
     @ObservedObject var settings: SettingsStore
 
     var body: some View {
-        let now = Date()
         let direction = settings.countDirection
         VStack(spacing: 3) {
             HStack(spacing: 4) {
@@ -535,7 +535,7 @@ private struct NanoMeterStack: View {
                     ForEach(Array(entry.windows.enumerated()), id: \.offset) { _, window in
                         UsageMeterBar(
                             percent: direction.displayPercent(window.usedPercent),
-                            severity: UsageMeterSeverity.forUsedPercent(window.usedPercent),
+                            severity: window.severity(now: now),
                             paceMarkerPercent: settings.nanoShowsPace
                                 ? direction.paceMarkerPercent(for: window, now: now) : nil,
                             height: 5,
@@ -603,7 +603,7 @@ private struct NanoValue: View {
             tint: severity.textColor,
             plainColor: severity == .stale ? .secondary : .primary,
             font: .system(size: 12, weight: severity.isEmphasized ? .semibold : .regular).monospacedDigit(),
-            symbolFont: .system(size: 10.5, weight: .semibold)
+            isStale: severity == .stale
         )
     }
 }
@@ -821,7 +821,8 @@ private struct CompactProviderRow: View {
                 text: entry.summary,
                 symbolName: entry.severity.symbolName,
                 tint: entry.severity.textColor,
-                plainColor: entry.severity == .stale ? .secondary : .primary
+                plainColor: entry.severity == .stale ? .secondary : .primary,
+                isStale: entry.severity == .stale
             )
         }
         .frame(maxWidth: .infinity, minHeight: 20)
@@ -831,15 +832,6 @@ private struct CompactProviderRow: View {
 }
 
 extension MenuBarSeverity {
-    var symbolName: String? {
-        switch self {
-        case .normal: nil
-        case .warning: UsageMeterSeverity.warning.symbolName
-        case .critical: UsageMeterSeverity.critical.symbolName
-        case .stale: "clock"
-        }
-    }
-
     var textColor: Color? {
         switch self {
         case .normal, .stale: nil
@@ -868,7 +860,7 @@ private struct CompactWindowMeter: View {
     }
 
     private func meter(at now: Date) -> some View {
-        let severity = UsageMeterSeverity.forUsedPercent(window.usedPercent)
+        let severity = window.severity(now: now)
         let countDirection = settings.countDirection
         let pace = settings.showsPace ? window.pace(now: now) : nil
         return HStack(spacing: 8) {
@@ -886,9 +878,8 @@ private struct CompactWindowMeter: View {
                 height: 5
             )
             .frame(width: Self.barWidth)
-            // Severity is never shown by color alone.
             SeverityValueLabel(
-                text: countDirection.percentLabel(window.usedPercent, menuBar: true),
+                text: window.menuLabel(direction: countDirection, showsPace: false),
                 symbolName: severity.symbolName,
                 tint: severity.textColor,
                 font: .meterValue(size: 12)
@@ -917,8 +908,8 @@ private struct CompactWindowMeter: View {
         .frame(height: 20)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(format: L("%@, %@"), providerName, window.label))
-        .accessibilityValue(accessibilityValue(severity: severity, pace: pace, now: now))
-        .help(tooltip(pace: pace, now: now))
+        .accessibilityValue(window.accessibilityValue(direction: countDirection, resetStyle: .relative, pace: pace, now: now))
+        .help(window.tooltip(pace: pace, direction: countDirection, now: now))
     }
 
     /// The limit's short name, e.g. "5h" or "Week"; the account's name has
@@ -928,28 +919,6 @@ private struct CompactWindowMeter: View {
             .font(.system(size: 12, weight: .semibold))
             .lineLimit(1)
             .fixedSize()
-    }
-
-    private func tooltip(pace: UsagePace?, now: Date) -> String {
-        let parts = [
-            window.resetDescription(style: .absolute, now: now),
-            pace.map { PaceDescription.tooltip(pace: $0, window: window, direction: settings.countDirection, now: now) },
-        ]
-        return parts.compactMap { $0 }.joined(separator: "\n")
-    }
-
-    private func accessibilityValue(severity: UsageMeterSeverity, pace: UsagePace?, now: Date) -> String {
-        var value = settings.countDirection.accessibilityPercentPhrase(window.usedPercent)
-        if let reset = window.resetDescription(style: .relative, now: now) {
-            value = "\(value), \(reset)"
-        }
-        if let qualifier = severity.qualifier {
-            value = MenuBarAccessibilitySummary.appendQualifier(value, qualifier)
-        }
-        if let pace {
-            value = "\(value), \(pace.phrase)"
-        }
-        return value
     }
 }
 

@@ -48,16 +48,17 @@ private struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Group {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let accessibilityDescription = store.menuBarAccessibilityDescription(at: context.date)
             if settings.menuBarStyle == .icon {
                 Image(nsImage: MenuBarTitleRenderer.iconImage(
-                    severity: store.worstMenuBarSeverity,
-                    accessibilityDescription: store.menuBarAccessibilityDescription
+                    severity: store.worstMenuBarSeverity(at: context.date),
+                    accessibilityDescription: accessibilityDescription
                 ))
             } else {
                 Image(nsImage: MenuBarTitleRenderer.image(
-                    entries: store.menuBarEntries,
-                    accessibilityDescription: store.menuBarAccessibilityDescription
+                    entries: store.menuBarEntries(at: context.date),
+                    accessibilityDescription: accessibilityDescription
                 ))
             }
         }
