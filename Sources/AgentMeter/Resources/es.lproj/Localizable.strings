@@ -652,8 +652,8 @@
 	<string>Mostrar ritmo en la ventana nano</string>
 	<key>Shows each account's place among its provider's logins in CLIProxyAPI's order of use, e.g. “Proxy #1”, from the login priorities. The proxy sends new requests to the highest priority first. It shows when the proxy has more than one login of a provider with different priorities. The nano window shows only “#1”, after each entry.</key>
 	<string>Muestra el puesto de cada cuenta entre los inicios de sesión de su proveedor en el orden de uso de CLIProxyAPI, p. ej. “Proxy #1”, según las prioridades. El proxy envía las solicitudes nuevas primero a la prioridad más alta. Aparece cuando el proxy tiene más de un inicio de sesión de un proveedor con prioridades distintas. La ventana nano muestra solo “#1”, después de cada entrada.</string>
-	<key>Shows every limit in dropdown order, e.g. “Cx 8% (35%)” for the Codex 5-hour and weekly limits.</key>
-	<string>Muestra todos los límites en el orden del menú, p. ej., “Cx 8% (35%)” para los límites de 5 horas y semanal de Codex.</string>
+	<key>Shows every limit in dropdown order, e.g. “Cx 35% (8%)” for the Codex weekly and 5-hour limits.</key>
+	<string>Muestra todos los límites en el orden del menú, p. ej., “Cx 35% (8%)” para los límites semanal y de 5 horas de Codex.</string>
 	<key>Shows your 5-hour and token quotas.</key>
 	<string>Muestra tus cuotas de 5 horas y de tokens.</string>
 	<key>Shrink into a tiny panel with only the menu bar text.</key>

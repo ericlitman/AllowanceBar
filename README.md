@@ -77,7 +77,7 @@ Nano** view stands on end along a side of the screen.
 The nano views show the accounts that are in the menu bar, each with its
 most constrained limit. Turn on **Show all limits in the nano window** in
 **Settings → Display** to see every limit, as in these screenshots: the nano
-view then reads `34% (58%)`, the 5-hour limit followed by the weekly limit,
+view then reads `58% (34%)`, the weekly limit followed by the 5-hour limit,
 and the vertical nano view adds a meter for each limit. Percentages count
 used or remaining, as you choose in **Count direction**.
 
