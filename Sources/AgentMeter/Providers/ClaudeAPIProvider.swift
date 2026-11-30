@@ -267,14 +267,17 @@ private protocol ClaudeAPIPage: Decodable {
 
 /// Shared by production instances; injected separately by tests.
 actor ClaudeAPIReportCache {
-    private var cacheKey: Data?
-    private var monthStart: Date?
-    private var cached: ProviderUsage?
-    private var updatedAt: Date?
-    private var inFlight: Task<ProviderUsage, Error>?
-    private var lastFailure: ClaudeAPIError?
-    private var failedAt: Date?
-    private var generation = 0
+    private struct Entry {
+        let monthStart: Date
+        let generation: Int
+        var cached: ProviderUsage?
+        var updatedAt: Date?
+        var inFlight: Task<ProviderUsage, Error>?
+        var lastFailure: ClaudeAPIError?
+        var failedAt: Date?
+    }
+
+    private var entries: [Data: Entry] = [:]
 
     func fetch(
         key: String,
@@ -284,43 +287,34 @@ actor ClaudeAPIReportCache {
         load: @escaping @Sendable () async throws -> ProviderUsage
     ) async throws -> ProviderUsage {
         let keyDigest = Data(SHA256.hash(data: Data(key.utf8)))
-        if cacheKey != keyDigest || self.monthStart != monthStart {
-            generation += 1
-            cacheKey = keyDigest
-            self.monthStart = monthStart
-            cached = nil
-            updatedAt = nil
-            inFlight = nil
-            lastFailure = nil
-            failedAt = nil
+        var entry: Entry
+        if let existing = entries[keyDigest], existing.monthStart == monthStart {
+            entry = existing
+        } else {
+            entry = Entry(monthStart: monthStart, generation: (entries[keyDigest]?.generation ?? 0) + 1)
         }
-        if let inFlight { return try await inFlight.value }
-        if let lastFailure, let failedAt, now.timeIntervalSince(failedAt) < 60,
-           now >= failedAt { throw lastFailure }
-        if !forceRefresh, let cached, let updatedAt, now.timeIntervalSince(updatedAt) < 300,
-           now >= updatedAt { return cached }
 
-        let currentGeneration = generation
+        if let inFlight = entry.inFlight { return try await inFlight.value }
+        if let lastFailure = entry.lastFailure, let failedAt = entry.failedAt,
+           now >= failedAt, now.timeIntervalSince(failedAt) < 60 { throw lastFailure }
+        if !forceRefresh, let cached = entry.cached, let updatedAt = entry.updatedAt,
+           now >= updatedAt, now.timeIntervalSince(updatedAt) < 300 { return cached }
+
         let task = Task { try await load() }
-        inFlight = task
+        entry.inFlight = task
+        entries[keyDigest] = entry
         do {
             let usage = try await task.value
-            if generation == currentGeneration {
-                cached = usage
-                updatedAt = now
-                inFlight = nil
-                lastFailure = nil
-                failedAt = nil
+            if entries[keyDigest]?.generation == entry.generation {
+                entries[keyDigest] = Entry(monthStart: monthStart, generation: entry.generation,
+                                           cached: usage, updatedAt: now)
             }
             return usage
         } catch {
             let safe = (error as? ClaudeAPIError) ?? .connectionFailed
-            if generation == currentGeneration {
-                inFlight = nil
-                cached = nil
-                updatedAt = nil
-                lastFailure = safe
-                failedAt = now
+            if entries[keyDigest]?.generation == entry.generation {
+                entries[keyDigest] = Entry(monthStart: monthStart, generation: entry.generation,
+                                           lastFailure: safe, failedAt: now)
             }
             throw safe
         }

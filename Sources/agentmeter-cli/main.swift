@@ -139,7 +139,7 @@ enum AgentMeterCLI {
                         summary += "; \(windows)"
                     }
                     if let balance = provider.balance {
-                        summary += "; balance \(balance.currency)\(StatusTable.formatAmount(balance.amount)) \(balance.kind)"
+                        summary += "; balance \(balance.formattedAmount) \(balance.kind)"
                     }
                     if let error = provider.error {
                         summary += "; error: \(error)"

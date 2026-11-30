@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import Foundation
 
@@ -127,6 +128,14 @@ struct CLIProxyAccountProvider: UsageProvider {
         }
     }
 
+    func codexRenewal() async -> SubscriptionRenewalInfo? {
+        guard login.kind == .codex, let config = proxyConfig() else { return nil }
+        let client = CLIProxyClient(config: config, session: session)
+        guard let accounts = try? await client.logins(cache: accountCache),
+              let account = accounts.first(where: { !$0.disabled && login.matches($0) }) else { return nil }
+        return await client.codexRenewal(account)
+    }
+
     func fetch() async throws -> ProviderUsage {
         try await fetch(forceRefresh: false)
     }
@@ -201,8 +210,13 @@ struct CLIProxyAccountProvider: UsageProvider {
                 usage = fromHeaders
             }
         case .codex:
+            async let renewal = client.codexRenewal(account)
+            async let credits = client.codexResetCredits(account, forceRefresh: forceRefresh)
             let data = try await client.codexUsage(account)
             usage = try codexUsage(from: data, fallbackPlan: account.planType, now: now)
+            usage.subscriptionRenewal = await renewal
+            usage.resetCreditExpirations = await credits
+            usage.accountID = account.chatgptAccountID
         case .antigravity:
             async let plan = client.plan(for: account, cache: planCache)
             let data = try await client.antigravityUsage(account)
@@ -228,22 +242,13 @@ struct CLIProxyAccountProvider: UsageProvider {
             throw CLIProxyError.badResponse
         }
         let rateLimit = (json["rate_limit"] ?? json["rateLimit"]) as? [String: Any]
-        let blocked = (rateLimit?["limit_reached"] as? Bool) == true || (rateLimit?["allowed"] as? Bool) == false
-        var windows: [UsageWindow] = []
-        for key in ["primary_window", "secondary_window"] {
-            guard let window = rateLimit?[key] as? [String: Any] else { continue }
-            let used = number(window["used_percent"]) ?? (blocked ? 100 : nil)
-            guard let used else { continue }
-            let seconds = number(window["limit_window_seconds"])
-            let minutes = seconds.map { Int(($0 / 60).rounded()) } ?? 0
-            let resetsAt = unixDate(window["reset_at"])
-                ?? number(window["reset_after_seconds"]).map { now.addingTimeInterval($0) }
-            windows.append(UsageWindow(
-                label: CodexUsageReader.windowLabel(minutes: minutes),
-                usedPercent: max(0, min(100, used)),
-                resetsAt: resetsAt,
-                duration: CodexUsageReader.windowDuration(minutes: minutes)
-            ))
+        var windows = codexWindows(rateLimit, group: nil, now: now)
+        for case let entry as [String: Any] in json["additional_rate_limits"] as? [Any] ?? [] {
+            let name = [entry["limit_name"], entry["metered_feature"]]
+                .compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            guard let name else { continue }
+            windows += codexWindows(entry["rate_limit"] as? [String: Any], group: name, now: now)
         }
 
         var balance: BalanceInfo?
@@ -251,11 +256,35 @@ struct CLIProxyAccountProvider: UsageProvider {
            (credits["has_credits"] as? Bool) == true,
            (credits["unlimited"] as? Bool) != true,
            let amount = number(credits["balance"]) {
-            balance = BalanceInfo(remaining: amount, used: nil, currencySymbol: "$", kind: .remaining)
+            balance = .credits(amount)
         }
 
         let plan = (json["plan_type"] as? String) ?? fallbackPlan
         return ProviderUsage(planName: CodexPlan.displayName(plan), windows: windows, asOf: now, balance: balance)
+    }
+
+    private static func codexWindows(_ rateLimit: [String: Any]?, group: String?, now: Date) -> [UsageWindow] {
+        guard let rateLimit else { return [] }
+        let blocked = (rateLimit["limit_reached"] as? Bool) == true || (rateLimit["allowed"] as? Bool) == false
+        var windows: [UsageWindow] = []
+        for key in ["primary_window", "secondary_window"] {
+            guard let window = rateLimit[key] as? [String: Any] else { continue }
+            let used = number(window["used_percent"]) ?? (blocked ? 100 : nil)
+            guard let used else { continue }
+            let seconds = number(window["limit_window_seconds"])
+            let minutes = seconds.flatMap { Int(exactly: ($0 / 60).rounded()) } ?? 0
+            let resetsAt = unixDate(window["reset_at"])
+                ?? number(window["reset_after_seconds"]).map { now.addingTimeInterval($0) }
+            windows.append(UsageWindow(
+                label: [group, CodexUsageReader.windowLabel(minutes: minutes)].compactMap { $0 }.joined(separator: " · "),
+                usedPercent: max(0, min(100, used)),
+                resetsAt: resetsAt,
+                duration: CodexUsageReader.windowDuration(minutes: minutes),
+                shortName: group.map { _ in CodexUsageReader.windowLabel(minutes: minutes) },
+                groupName: group
+            ))
+        }
+        return CodexUsageReader.orderedWindows(windows)
     }
 
     // MARK: - Antigravity
@@ -277,13 +306,14 @@ struct CLIProxyAccountProvider: UsageProvider {
                 (group["displayName"] ?? group["display_name"]) as? String,
                 index: groupIndex
             )
+            let header = groupName.caseInsensitiveCompare("Claude and GPT") == .orderedSame ? "Claude & GPT" : groupName
             let buckets = (group["buckets"] as? [[String: Any]] ?? [])
                 .compactMap { bucket -> (order: Int, window: UsageWindow)? in
                     guard let remaining = fraction(bucket["remainingFraction"] ?? bucket["remaining_fraction"]) else {
                         return nil
                     }
                     let period = (bucket["window"] as? String)?.lowercased()
-                    let (order, label, duration) = antigravityPeriod(
+                    let (order, label, shortName, duration) = antigravityPeriod(
                         period,
                         name: (bucket["displayName"] ?? bucket["display_name"] ?? bucket["description"]) as? String
                     )
@@ -292,7 +322,11 @@ struct CLIProxyAccountProvider: UsageProvider {
                         label: "\(groupName) · \(label)",
                         usedPercent: max(0, min(100, 100 - remaining * 100)),
                         resetsAt: reset,
-                        duration: duration
+                        duration: duration,
+                        shortName: shortName,
+                        groupName: header,
+                        detail: bucket["description"] as? String,
+                        isDisabled: bucket["disabled"] as? Bool == true
                     ))
                 }
                 .sorted { $0.order < $1.order }
@@ -301,7 +335,6 @@ struct CLIProxyAccountProvider: UsageProvider {
         return ProviderUsage(planName: plan, windows: windows, asOf: now)
     }
 
-    /// "Gemini Models" → "Gemini"; "Claude and GPT models" → "Claude and GPT".
     static func antigravityGroupName(_ raw: String?, index: Int) -> String {
         var name = raw?.trimmingCharacters(in: .whitespaces) ?? ""
         for suffix in [" models", " model"] where name.lowercased().hasSuffix(suffix) {
@@ -312,18 +345,19 @@ struct CLIProxyAccountProvider: UsageProvider {
         return name.isEmpty ? L("Group \(index + 1)") : name
     }
 
-    private static func antigravityPeriod(_ period: String?, name: String?) -> (Int, String, TimeInterval?) {
+    private static func antigravityPeriod(_ period: String?, name: String?) -> (Int, String, String, TimeInterval?) {
         switch period {
-        case "5h", "five-hour", "five_hour":
-            return (0, L("5h limit"), 5 * 3600)
         case "weekly", "week":
-            return (1, L("Weekly limit"), 7 * 24 * 3600)
+            return (0, L("Weekly limit"), L("Week"), 7 * 24 * 3600)
+        case "5h", "five-hour", "five_hour":
+            return (1, L("5h limit"), L("5h"), 5 * 3600)
         default:
             var label = name?.trimmingCharacters(in: .whitespaces) ?? ""
             if label.lowercased().hasSuffix(" remaining") {
                 label = String(label.dropLast(" remaining".count))
             }
-            return (2, label.isEmpty ? (period ?? L("Limit")) : label, nil)
+            let title = label.isEmpty ? (period ?? L("Limit")) : label
+            return (2, title, title, nil)
         }
     }
 
@@ -331,8 +365,10 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     private static func number(_ value: Any?) -> Double? {
         switch value {
-        case let number as NSNumber where !(value is Bool): return number.doubleValue
-        case let string as String: return Double(string.trimmingCharacters(in: .whitespaces))
+        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID(): return number.doubleValue
+        case let string as String:
+            guard let number = Double(string.trimmingCharacters(in: .whitespaces)), number.isFinite else { return nil }
+            return number
         default: return nil
         }
     }
@@ -356,49 +392,48 @@ struct CLIProxyAccountProvider: UsageProvider {
     }
 }
 
-/// Keeps each proxy row's last answer for a short while, so a 30-second
-/// refresh interval doesn't send every login's usage request to its provider
-/// twice a minute. An explicit refresh skips it.
-/// Remembers each proxy login's plan for hours: plans rarely change, and
-/// each lookup is one more request through the proxy. A failed lookup keeps
-/// the last known plan and is tried again sooner.
-actor CLIProxyPlanCache {
-    static let shared = CLIProxyPlanCache()
-    static let maxAge: TimeInterval = 6 * 3600
-    static let retryAfter: TimeInterval = 15 * 60
+typealias CLIProxyPlanCache = CLIProxyLookupCache<String>
+
+actor CLIProxyLookupCache<Value: Sendable> {
+    private let maxAge: TimeInterval
+    private let keepsLastValueOnFailure: Bool
+    static var retryAfter: TimeInterval { 15 * 60 }
+
+    init(maxAge: TimeInterval = 6 * 3600, keepsLastValueOnFailure: Bool = true) {
+        self.maxAge = maxAge
+        self.keepsLastValueOnFailure = keepsLastValueOnFailure
+    }
 
     private struct Entry {
-        let plan: String?
+        let value: Value?
         let nextCheck: Date
     }
 
     private var entries: [String: Entry] = [:]
-    private var running: [String: Task<String?, Never>] = [:]
+    private var running: [String: Task<Value?, Never>] = [:]
 
-    /// `recheck` asks again even when the plan is still fresh.
-    func plan(
+    func value(
         for key: String,
         now: Date = Date(),
         recheck: Bool = false,
-        lookup: @escaping @Sendable () async -> String?
-    ) async -> String? {
-        if !recheck, let entry = entries[key], now < entry.nextCheck { return entry.plan }
-        if let task = running[key] {
-            let fresh = await task.value
-            return fresh ?? entries[key]?.plan
-        }
-        // Not tied to the caller: when a failed usage request ends the
-        // caller, the answer already on its way is still kept, so the next
-        // refresh doesn't ask again. Callers asking meanwhile share it.
+        lookup: @escaping @Sendable () async -> Value?
+    ) async -> Value? {
+        if !recheck, let entry = entries[key], now < entry.nextCheck { return entry.value }
+        let previous = keepsLastValueOnFailure ? entries[key]?.value : nil
+        if let task = running[key] { return await task.value ?? previous }
         let task = Task { await lookup() }
         running[key] = task
         let fresh = await task.value
         running[key] = nil
-        let plan = fresh ?? entries[key]?.plan
-        let wait = fresh == nil ? Self.retryAfter : Self.maxAge
-        entries[key] = Entry(plan: plan, nextCheck: now.addingTimeInterval(wait))
-        return plan
+        let value = fresh ?? previous
+        let wait = fresh == nil ? Self.retryAfter : maxAge
+        entries[key] = Entry(value: value, nextCheck: now.addingTimeInterval(wait))
+        return value
     }
+}
+
+extension CLIProxyLookupCache where Value == String {
+    static let shared = CLIProxyPlanCache()
 }
 
 actor CLIProxyUsageCache {

@@ -11,12 +11,12 @@ final class CodexReaderTests: XCTestCase {
         let usage = try XCTUnwrap(CodexUsageReader.parse(line: sampleLine))
         XCTAssertEqual(usage.planName, "Pro")
         XCTAssertEqual(usage.windows.count, 2)
-        XCTAssertEqual(usage.windows[0].label, "5h limit")
-        XCTAssertEqual(usage.windows[0].usedPercent, 12.5)
-        XCTAssertEqual(usage.windows[1].label, "Weekly limit")
-        XCTAssertEqual(usage.windows[1].usedPercent, 5.0)
+        XCTAssertEqual(usage.windows[0].label, "Weekly limit")
+        XCTAssertEqual(usage.windows[0].usedPercent, 5.0)
+        XCTAssertEqual(usage.windows[1].label, "5h limit")
+        XCTAssertEqual(usage.windows[1].usedPercent, 12.5)
         XCTAssertEqual(
-            usage.windows[0].resetsAt,
+            usage.windows[1].resetsAt,
             Date(timeIntervalSince1970: 1_782_955_492)
         )
         XCTAssertNotNil(usage.asOf)
@@ -42,6 +42,19 @@ final class CodexReaderTests: XCTestCase {
         XCTAssertEqual(CodexUsageReader.windowLabel(minutes: 43200), "30d limit")
     }
 
+    func testReadsLastQuotaSnapshotFromRolloutFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let day = root.appendingPathComponent("2026/07/01")
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        let rollout = day.appendingPathComponent("rollout-sample.jsonl")
+        let latest = sampleLine.replacingOccurrences(of: "12.5", with: "18.5")
+        let noQuota = #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}"#
+        try [sampleLine, latest, noQuota].joined(separator: "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        let usage = try CodexUsageReader(sessionsRoot: root).readUsage()
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [5, 18.5])
+    }
+
     /// Integration test against the real Codex sessions on this machine.
     /// Skips cleanly on machines without Codex installed.
     func testReadsRealSessionsIfPresent() throws {
@@ -49,7 +62,14 @@ final class CodexReaderTests: XCTestCase {
         guard FileManager.default.fileExists(atPath: reader.sessionsRoot.path) else {
             throw XCTSkip("No ~/.codex/sessions directory on this machine")
         }
-        let usage = try reader.readUsage()
+        let usage: ProviderUsage
+        do {
+            usage = try reader.readUsage()
+        } catch CodexReadError.noSessions {
+            throw XCTSkip("No Codex session files on this machine")
+        } catch CodexReadError.noRateLimitsFound {
+            throw XCTSkip("Recent Codex sessions on this machine have no rate-limit snapshot")
+        }
         XCTAssertFalse(usage.windows.isEmpty)
         for window in usage.windows {
             XCTAssertGreaterThanOrEqual(window.usedPercent, 0)

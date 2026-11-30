@@ -4,6 +4,8 @@
 <dict>
 	<key>%@ balance</key>
 	<string>%@ balance</string>
+	<key>%@ credits</key>
+	<string>%@ credits</string>
 	<key>%@ proxy login</key>
 	<string>%@ proxy login</string>
 	<key>%@ removed</key>
@@ -32,6 +34,8 @@
 	<string>(confirmed)</string>
 	<key>(expected)</key>
 	<string>(expected)</string>
+	<key>1 credit</key>
+	<string>1 credit</string>
 	<key>1 day before</key>
 	<string>1 day before</string>
 	<key>3 days before</key>
@@ -88,6 +92,8 @@
 	<string>Background opacity</string>
 	<key>Balance works through the limited rate-limits endpoint.</key>
 	<string>Balance works through the limited rate-limits endpoint.</string>
+	<key>Banked resets:</key>
+	<string>Banked resets:</string>
 	<key>Based on AgentMeter by Felix Torres (MIT License).</key>
 	<string>Based on AgentMeter by Felix Torres (MIT License).</string>
 	<key>Billed through</key>
@@ -118,6 +124,8 @@
 	<string>Cache read tokens</string>
 	<key>Cancel</key>
 	<string>Cancel</string>
+	<key>Cancels %@</key>
+	<string>Cancels %@</string>
 	<key>ChatGPT</key>
 	<string>ChatGPT</string>
 	<key>Check connection</key>
@@ -188,12 +196,18 @@
 	<string>Couldn't install the command-line tool: %@</string>
 	<key>Diagnostics copied</key>
 	<string>Diagnostics copied</string>
+	<key>Disabled</key>
+	<string>Disabled</string>
 	<key>Enable agent &amp; CLI access</key>
 	<string>Enable agent &amp; CLI access</string>
 	<key>Enable notifications to change this.</key>
 	<string>Enable notifications to change this.</string>
 	<key>Enter a valid server address. A proxy on another Mac needs https or a Tailscale name ending in .ts.net.</key>
 	<string>Enter a valid server address. A proxy on another Mac needs https or a Tailscale name ending in .ts.net.</string>
+	<key>Expires %@</key>
+	<string>Expires %@</string>
+	<key>Extra usage</key>
+	<string>Extra usage</string>
 	<key>Failed to parse Venice response: %@</key>
 	<string>Failed to parse Venice response: %@</string>
 	<key>Finish setting up this Meta account: run muse with the same variables as the login command in Settings</key>
@@ -214,6 +228,8 @@
 	<string>GLM Coding Plan API key</string>
 	<key>GLM Coding Plan key</key>
 	<string>GLM Coding Plan key</string>
+	<key>Gemini 4 (24h)</key>
+	<string>Gemini 4 (24h)</string>
 	<key>Glass</key>
 	<string>Glass</string>
 	<key>Google Play</key>
@@ -272,6 +288,8 @@
 	<string>Meta couldn't report Muse Code usage right now</string>
 	<key>Month to date (UTC)</key>
 	<string>Month to date (UTC)</string>
+	<key>Monthly</key>
+	<string>Monthly</string>
 	<key>Muse Code CLI not found</key>
 	<string>Muse Code CLI not found</string>
 	<key>Muse Code asked to wait before checking usage again</key>
@@ -288,6 +306,8 @@
 	<string>Muse Code timed out</string>
 	<key>Nano View</key>
 	<string>Nano View</string>
+	<key>No expiry</key>
+	<string>No expiry</string>
 	<key>Not confirmed yet — check the platform that bills you.</key>
 	<string>Not confirmed yet — check the platform that bills you.</string>
 	<key>Not signed in</key>
@@ -312,6 +332,8 @@
 	<string>Organization-wide API spend and tokens require a Claude Console Admin reporting key or an eligible unscoped personal or service key. Workspace-scoped keys and individual accounts cannot access these reports. Prepaid credit balance is unavailable through this API.</string>
 	<key>Other</key>
 	<string>Other</string>
+	<key>Other (24h)</key>
+	<string>Other (24h)</string>
 	<key>Output tokens</key>
 	<string>Output tokens</string>
 	<key>Place %lld of %lld among %@ logins in CLIProxyAPI's order of use (priority %lld). The proxy sends new requests to the highest priority first.</key>
@@ -360,6 +382,8 @@
 	<string>Show CLIProxyAPI priority</string>
 	<key>Show CLIProxyAPI priority in the nano window</key>
 	<string>Show CLIProxyAPI priority in the nano window</string>
+	<key>Show extra usage</key>
+	<string>Show extra usage</string>
 	<key>Show on All Desktops</key>
 	<string>Show on All Desktops</string>
 	<key>Shows each account's place among its provider's logins in CLIProxyAPI's order of use, e.g. “Proxy #1”, from the login priorities. The proxy sends new requests to the highest priority first. It shows when the proxy has more than one login of a provider with different priorities. The nano window shows only “#1”, after each entry.</key>
@@ -448,12 +472,16 @@
 	<string>Waiting for browser authorization…</string>
 	<key>Website &amp; source code</key>
 	<string>Website &amp; source code</string>
+	<key>Weekly (Sonnet)</key>
+	<string>Weekly (Sonnet)</string>
 	<key>Window Options</key>
 	<string>Window Options</string>
 	<key>Works for usage monitoring.</key>
 	<string>Works for usage monitoring.</string>
 	<key>Writes a machine-readable usage snapshot (never credentials) to Application Support for the allowancebar command-line tool and other local agents.</key>
 	<string>Writes a machine-readable usage snapshot (never credentials) to Application Support for the allowancebar command-line tool and other local agents.</string>
+	<key>Yearly</key>
+	<string>Yearly</string>
 	<key>Your key is valid, but Z.ai does not publish usage or balance data for pay-as-you-go API keys. Allowance Bar can only show numbers for GLM Coding Plan keys. Your key is fine for calling models — Allowance Bar just has nothing to display.</key>
 	<string>Your key is valid, but Z.ai does not publish usage or balance data for pay-as-you-go API keys. Allowance Bar can only show numbers for GLM Coding Plan keys. Your key is fine for calling models — Allowance Bar just has nothing to display.</string>
 	<key>Z.ai API returned code %lld</key>

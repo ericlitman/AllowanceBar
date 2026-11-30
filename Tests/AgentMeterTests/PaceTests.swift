@@ -30,6 +30,27 @@ final class PaceTests: XCTestCase {
         XCTAssertNil(window(used: 44, left: week / 2, duration: nil).pace(now: now))
     }
 
+    func testWindowSeverityWithPace() {
+        XCTAssertEqual(window(used: 67, left: 20 * 3600, duration: week).severity(now: now), .normal)
+        XCTAssertEqual(window(used: 80, left: week * 0.2, duration: week).severity(now: now), .normal)
+        XCTAssertEqual(window(used: 18, left: week * 0.98, duration: week).severity(now: now), .normal)
+        XCTAssertEqual(window(used: 25, left: week * 0.98, duration: week).severity(now: now), .warning)
+        XCTAssertEqual(window(used: 73, left: week / 2, duration: week).severity(now: now), .warning)
+        XCTAssertEqual(window(used: 90, left: week * 0.01, duration: week).severity(now: now), .critical)
+        XCTAssertEqual(window(used: 100, left: week / 2, duration: week).severity(now: now), .critical)
+    }
+
+    func testWindowSeverityWithoutPace() {
+        let thresholds: [(Double, UsageMeterSeverity)] = [(74.9, .normal), (75, .warning), (89.9, .warning), (90, .critical)]
+        for (percent, expected) in thresholds {
+            XCTAssertEqual(window(used: percent, left: week / 2, duration: nil).severity(now: now), expected)
+            let noReset = UsageWindow(label: "Weekly", usedPercent: percent, resetsAt: nil, duration: week)
+            XCTAssertEqual(noReset.severity(now: now), expected)
+        }
+        let disabled = UsageWindow(label: "Disabled", usedPercent: 100, resetsAt: nil, isDisabled: true)
+        XCTAssertEqual(disabled.severity(now: now), .normal)
+    }
+
     func testMarkerFollowsCountDirection() throws {
         let w = window(used: 10, left: week / 4, duration: week)
         XCTAssertEqual(try XCTUnwrap(CountDirection.used.paceMarkerPercent(for: w, now: now)), 75, accuracy: 0.0001)
@@ -46,7 +67,7 @@ final class PaceTests: XCTestCase {
             plan: nil,
             now: now
         )
-        XCTAssertEqual(claude.windows.map(\.duration), [5 * 3600, week])
+        XCTAssertEqual(claude.windows.map(\.duration), [week, 5 * 3600])
 
         XCTAssertEqual(CodexUsageReader.windowDuration(minutes: 300), 18_000)
         XCTAssertNil(CodexUsageReader.windowDuration(minutes: 0))

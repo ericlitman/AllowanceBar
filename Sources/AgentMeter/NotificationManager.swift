@@ -25,7 +25,7 @@ struct ThresholdTracker {
     ) -> [UsageWindow] {
         var result: [UsageWindow] = []
 
-        for window in usage.windows {
+        for window in usage.windows where !window.isDisabled {
             let key = "\(providerID)|\(window.label)"
             // Reset estimates can drift while a limit remains exhausted. Only
             // a later window after the notified deadline has elapsed re-arms.
@@ -107,7 +107,7 @@ struct PaceTracker {
 
     mutating func alerts(providerID: String, usage: ProviderUsage, now: Date = Date()) -> [UsageWindow] {
         var result: [UsageWindow] = []
-        for window in usage.windows {
+        for window in usage.windows where !window.isDisabled {
             let key = "\(providerID)|\(window.label)"
             if let notified = notifiedResetsAt[key] {
                 guard notified <= now else { continue }
@@ -205,7 +205,7 @@ final class NotificationManager {
             postNotification(provider: provider, window: window)
         }
 
-        if let balance = usage.balance,
+        if settings.showsBalance(for: provider.id), let balance = usage.balance,
            tracker.balanceCrossings(
                providerID: provider.id,
                balance: balance,
@@ -281,7 +281,7 @@ final class NotificationManager {
     private func postBalanceNotification(provider: any UsageProvider, balance: BalanceInfo) {
         let content = UNMutableNotificationContent()
         content.title = L("\(provider.displayName) balance alert")
-        content.body = L("\(balance.currencySymbol)\(BalanceInfo.format(balance.remaining)) remaining")
+        content.body = balance.accessibilityPhrase
         content.sound = .default
 
         let request = UNNotificationRequest(

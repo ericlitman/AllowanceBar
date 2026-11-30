@@ -16,6 +16,8 @@
 	<string>saldo de %@</string>
 	<key>%@ balance alert</key>
 	<string>Alerta de saldo de %@</string>
+	<key>%@ credits</key>
+	<string>%@ créditos</string>
 	<key>%@ proxy login</key>
 	<string>Sesión del proxy para %@</string>
 	<key>%@ removed</key>
@@ -76,6 +78,8 @@
 	<string>(estimado)</string>
 	<key>1 account found</key>
 	<string>Se encontró 1 cuenta</string>
+	<key>1 credit</key>
+	<string>1 crédito</string>
 	<key>1 day before</key>
 	<string>1 día antes</string>
 	<key>1 minute</key>
@@ -192,6 +196,8 @@
 	<string>Alerta de saldo por debajo de</string>
 	<key>Balance works through the limited rate-limits endpoint.</key>
 	<string>El saldo funciona a través del punto de acceso limitado de límites de uso.</string>
+	<key>Banked resets:</key>
+	<string>Restablecimientos acumulados:</string>
 	<key>Based on AgentMeter by Felix Torres (MIT License).</key>
 	<string>Basado en AgentMeter de Felix Torres (licencia MIT).</string>
 	<key>Billed through</key>
@@ -222,6 +228,8 @@
 	<string>Tokens leídos de caché</string>
 	<key>Cancel</key>
 	<string>Cancelar</string>
+	<key>Cancels %@</key>
+	<string>Se cancela el %@</string>
 	<key>ChatGPT</key>
 	<string>ChatGPT</string>
 	<key>Check connection</key>
@@ -334,6 +342,8 @@
 	<string>Diagnóstico</string>
 	<key>Diagnostics copied</key>
 	<string>Diagnóstico copiado</string>
+	<key>Disabled</key>
+	<string>Desactivado</string>
 	<key>Disconnect</key>
 	<string>Desconectar</string>
 	<key>Display</key>
@@ -352,6 +362,10 @@
 	<string>Ritmo parejo: %lld%% usado a estas alturas.</string>
 	<key>Exact</key>
 	<string>Exacto</string>
+	<key>Expires %@</key>
+	<string>Vence el %@</string>
+	<key>Extra usage</key>
+	<string>Uso adicional</string>
 	<key>Failed to parse Venice response: %@</key>
 	<string>No se pudo interpretar la respuesta de Venice: %@</string>
 	<key>Find Accounts</key>
@@ -384,6 +398,8 @@
 	<string>Clave de API del plan GLM Coding</string>
 	<key>GLM Coding Plan key</key>
 	<string>Clave de plan GLM Coding</string>
+	<key>Gemini 4 (24h)</key>
+	<string>Gemini 4 (24 h)</string>
 	<key>General</key>
 	<string>General</string>
 	<key>Get key</key>
@@ -464,6 +480,8 @@
 	<string>Meta no pudo informar el uso de Muse Code en este momento</string>
 	<key>Month to date (UTC)</key>
 	<string>Mes hasta la fecha (UTC)</string>
+	<key>Monthly</key>
+	<string>Mensual</string>
 	<key>More</key>
 	<string>Más</string>
 	<key>Muse Code CLI not found</key>
@@ -488,6 +506,8 @@
 	<string>No hay clave de API de %@ — agrega una en Ajustes</string>
 	<key>No Codex session logs found</key>
 	<string>No se encontraron registros de sesión de Codex</string>
+	<key>No expiry</key>
+	<string>Sin vencimiento</string>
 	<key>No other accounts found.</key>
 	<string>No se encontraron otras cuentas.</string>
 	<key>No providers enabled. Open Settings to turn some on.</key>
@@ -550,6 +570,8 @@
 	<string>El gasto y los tokens de API de la organización requieren una clave de administrador de Claude Console o una clave personal o de servicio apta sin restricción de espacio de trabajo. Las claves restringidas a un espacio de trabajo y las cuentas individuales no pueden acceder a estos informes. Esta API no ofrece el saldo de créditos prepagados.</string>
 	<key>Other</key>
 	<string>Otro</string>
+	<key>Other (24h)</key>
+	<string>Otros (24 h)</string>
 	<key>Output tokens</key>
 	<string>Tokens de salida</string>
 	<key>Pay-as-you-go balance</key>
@@ -642,6 +664,8 @@
 	<string>Mostrar todos los límites en la ventana nano</string>
 	<key>Show every provider's limits, reset times and plans.</key>
 	<string>Muestra los límites, los reinicios y los planes de cada proveedor.</string>
+	<key>Show extra usage</key>
+	<string>Mostrar uso adicional</string>
 	<key>Show in menu bar</key>
 	<string>Mostrar en la barra de menús</string>
 	<key>Show on All Desktops</key>
@@ -796,6 +820,8 @@
 	<string>Semanal (%@)</string>
 	<key>Weekly (Opus)</key>
 	<string>Semanal (Opus)</string>
+	<key>Weekly (Sonnet)</key>
+	<string>Semanal (Sonnet)</string>
 	<key>Weekly limit</key>
 	<string>Límite semanal</string>
 	<key>Window</key>
@@ -806,6 +832,8 @@
 	<string>Funciona para monitorear el uso.</string>
 	<key>Writes a machine-readable usage snapshot (never credentials) to Application Support for the allowancebar command-line tool and other local agents.</key>
 	<string>Escribe una instantánea de uso legible por máquina (nunca credenciales) en Application Support para la herramienta de línea de comandos allowancebar y otros agentes locales.</string>
+	<key>Yearly</key>
+	<string>Anual</string>
 	<key>Your key is valid, but Z.ai does not publish usage or balance data for pay-as-you-go API keys. Allowance Bar can only show numbers for GLM Coding Plan keys. Your key is fine for calling models — Allowance Bar just has nothing to display.</key>
 	<string>Tu clave es válida, pero Z.ai no publica datos de uso ni de saldo para claves API de pago por uso. Allowance Bar solo puede mostrar números para claves de planes GLM Coding. Tu clave sirve para llamar modelos — Allowance Bar simplemente no tiene nada que mostrar.</string>
 	<key>Z.ai API returned code %lld</key>

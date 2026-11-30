@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Finds another tool's command-line program (Codex, Muse Code). Apps opened
@@ -35,27 +36,26 @@ enum CommandLocator {
 
     /// `command` must be a plain program name such as "codex"; it is passed
     /// to the login shell as is.
-    nonisolated static func resolve(_ command: String) -> URL? {
-        cacheLock.withLock {
-            let cached = cache[command]
-            if let url = cached?.url {
-                return url
-            }
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            let pathEnv = ProcessInfo.processInfo.environment["PATH"]
-            for candidate in candidatePaths(command: command, home: home, pathEnv: pathEnv)
-            where FileManager.default.isExecutableFile(atPath: candidate) {
-                let url = URL(fileURLWithPath: candidate)
-                cache[command] = Lookup(url: url, date: Date())
-                return url
-            }
-            if let cached, Date().timeIntervalSince(cached.date) < missRetryInterval {
-                return nil
-            }
-            let resolved = resolveViaShell(command)
-            cache[command] = Lookup(url: resolved, date: Date())
-            return resolved
+    nonisolated static func resolve(_ command: String, before deadline: Date = .distantFuture) -> URL? {
+        guard cacheLock.lock(before: deadline) else { return nil }
+        defer { cacheLock.unlock() }
+        let cached = cache[command]
+        if let url = cached?.url { return url }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let pathEnv = ProcessInfo.processInfo.environment["PATH"]
+        for candidate in candidatePaths(command: command, home: home, pathEnv: pathEnv)
+        where FileManager.default.isExecutableFile(atPath: candidate) {
+            let url = URL(fileURLWithPath: candidate)
+            cache[command] = Lookup(url: url, date: Date())
+            return url
         }
+        if let cached, Date().timeIntervalSince(cached.date) < missRetryInterval { return nil }
+        let output = commandOutput(URL(fileURLWithPath: "/bin/zsh"),
+                                   arguments: ["-lc", "command -v \(command)"], before: deadline)
+        let path = output?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = path.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? URL(fileURLWithPath: $0) : nil }
+        cache[command] = Lookup(url: resolved, date: Date())
+        return resolved
     }
 
     /// Forgets a cached result (testing only).
@@ -65,27 +65,29 @@ enum CommandLocator {
         }
     }
 
-    nonisolated private static func resolveViaShell(_ command: String) -> URL? {
+    nonisolated static func commandOutput(_ executable: URL, arguments: [String], before deadline: Date) -> String? {
+        guard deadline.timeIntervalSinceNow > 0 else { return nil }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "command -v \(command)"]
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            guard let path = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-                  !path.isEmpty,
-                  FileManager.default.isExecutableFile(atPath: path) else {
-                return nil
-            }
-            return URL(fileURLWithPath: path)
-        } catch {
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        guard (try? process.run()) != nil else { return nil }
+        let timeout: DispatchTime = deadline == .distantFuture ? .distantFuture : .now() + max(0, deadline.timeIntervalSinceNow)
+        guard finished.wait(timeout: timeout) == .success else {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             return nil
         }
+        guard process.terminationStatus == 0 else { return nil }
+        let fd = pipe.fileHandleForReading.fileDescriptor
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        let count = read(fd, &bytes, bytes.count)
+        guard count > 0, count < bytes.count else { return nil }
+        return String(bytes: bytes.prefix(count), encoding: .utf8)
     }
 }

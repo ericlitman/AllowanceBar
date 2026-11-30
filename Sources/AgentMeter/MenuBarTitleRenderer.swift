@@ -6,7 +6,8 @@ enum MenuBarSeverity { case normal, warning, critical, stale }
 enum MenuBarTitleRenderer {
     nonisolated static func severity(
         for state: ProviderState,
-        balanceThreshold: Double
+        balanceThreshold: Double,
+        now: Date = Date()
     ) -> MenuBarSeverity {
         switch state {
         case .stale:
@@ -16,8 +17,9 @@ enum MenuBarTitleRenderer {
         case .error:
             return .critical
         case .ready(let usage):
-            if let worst = usage.worstWindow {
-                return menuBarSeverity(from: UsageMeterSeverity.forUsedPercent(worst.usedPercent))
+            let severities = usage.windows.lazy.filter { !$0.isDisabled }.map { $0.severity(now: now) }
+            if let worst = severities.max() {
+                return menuBarSeverity(from: worst)
             }
             if let balance = usage.balance, balance.kind == .remaining {
                 return balance.remaining < balanceThreshold ? .warning : .normal
@@ -57,8 +59,6 @@ enum MenuBarTitleRenderer {
                 ))
             }
             let color = nsColor(for: entry.severity)
-            // Warning and critical entries are bolder and carry their symbol,
-            // so severity never relies on color alone.
             let emphasized = entry.severity == .warning || entry.severity == .critical
             attributed.append(NSAttributedString(
                 string: entry.text,
@@ -67,10 +67,6 @@ enum MenuBarTitleRenderer {
                     .foregroundColor: color,
                 ]
             ))
-            if let symbol = symbolName(for: entry.severity) {
-                attributed.append(NSAttributedString(string: "\u{2009}", attributes: [.font: font]))
-                attributed.append(symbolAttachment(symbol, color: color, font: font))
-            }
         }
         let size = attributed.size()
         let image = NSImage(size: NSSize(width: ceil(size.width), height: ceil(size.height)), flipped: false) { _ in
@@ -80,31 +76,6 @@ enum MenuBarTitleRenderer {
         image.isTemplate = false
         image.accessibilityDescription = accessibilityDescription
         return image
-    }
-
-    /// SF Symbol shown after a warning or critical entry.
-    nonisolated static func symbolName(for severity: MenuBarSeverity) -> String? {
-        switch severity {
-        case .warning: UsageMeterSeverity.warning.symbolName
-        case .critical: UsageMeterSeverity.critical.symbolName
-        case .normal, .stale: nil
-        }
-    }
-
-    private static func symbolAttachment(_ name: String, color: NSColor, font: NSFont) -> NSAttributedString {
-        let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize - 1, weight: .semibold)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration) else { return NSAttributedString() }
-        let attachment = NSTextAttachment()
-        attachment.image = image
-        attachment.bounds = CGRect(
-            x: 0,
-            y: ((font.capHeight - image.size.height) / 2).rounded(),
-            width: image.size.width,
-            height: image.size.height
-        )
-        return NSAttributedString(attachment: attachment)
     }
 
     /// Fill fractions of the three meter bars, matching the app icon.

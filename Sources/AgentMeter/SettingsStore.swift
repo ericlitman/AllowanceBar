@@ -61,6 +61,14 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(nanoShowsPace, forKey: Keys.nanoShowsPace) }
     }
 
+    @Published var showsExtraUsage: Bool {
+        didSet { defaults.set(showsExtraUsage, forKey: Keys.showsExtraUsage) }
+    }
+
+    func showsBalance(for providerID: String) -> Bool {
+        showsExtraUsage || ProviderAccountConfig.baseProviderID(of: providerID) != "codex"
+    }
+
     /// Each account's place in CLIProxyAPI's order of use, in the dropdown
     /// and the Usage Details window.
     @Published var showsProxyPriority: Bool {
@@ -203,6 +211,11 @@ final class SettingsStore: ObservableObject {
         set { defaults.set(newValue, forKey: Keys.localAccountEmails) }
     }
 
+    var localAccountIDs: [String: String] {
+        get { defaults.dictionary(forKey: Keys.localAccountIDs) as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: Keys.localAccountIDs) }
+    }
+
     private let defaults: UserDefaults
     private var modeCache: [String: ProviderMode] = [:]
     private var menuBarCache: [String: Bool] = [:]
@@ -246,6 +259,8 @@ final class SettingsStore: ObservableObject {
         static let subscriptionRenewals = "subscriptionRenewals"
         static let compactMenuBar = "compactMenuBar"
         static let cliProxyLogins = "cliProxyLogins"
+        static let showsExtraUsage = "showsCodexCredits"
+        static let localAccountIDs = "cliProxyLocalAccountIDs"
         static let localAccountEmails = "cliProxyLocalAccountEmails"
         static func mode(_ id: String) -> String { "provider.\(id).mode" }
         static func inMenuBar(_ id: String) -> String { "provider.\(id).inMenuBar" }
@@ -276,6 +291,7 @@ final class SettingsStore: ObservableObject {
             self.nanoShowsPace = showsPace
             defaults.set(showsPace, forKey: Keys.nanoShowsPace)
         }
+        self.showsExtraUsage = defaults.bool(forKey: Keys.showsExtraUsage)
         self.showsProxyPriority = defaults.object(forKey: Keys.showsProxyPriority) as? Bool ?? true
         self.nanoShowsProxyPriority = defaults.object(forKey: Keys.nanoShowsProxyPriority) as? Bool ?? true
         let storedBalanceThreshold = defaults.double(forKey: Keys.balanceNotificationThreshold)

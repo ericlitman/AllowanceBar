@@ -79,8 +79,7 @@ enum Diagnostics {
                 parts.append("\(window.label): \(Int(window.usedPercent.rounded()))% used")
             }
             if let balance = usage.balance {
-                let meaning = balance.kind == .remaining ? "left" : "used"
-                parts.append("balance: \(balance.currencySymbol)\(BalanceInfo.format(balance.remaining)) \(meaning)")
+                parts.append("balance: \(balance.display)")
             }
             if let asOf = usage.asOf {
                 let formatter = Date.FormatStyle().hour().minute().second()

@@ -33,7 +33,7 @@ final class CodexAppServerTests: XCTestCase {
     }
 
     func testParseRateLimits() throws {
-        let object = try jsonObject(rateLimitsJSON)
+        let object = Data(rateLimitsJSON.utf8)
         let limits = try XCTUnwrap(CodexAppServerClient.parseRateLimits(object))
         XCTAssertEqual(limits.limitId, "codex")
         XCTAssertEqual(limits.planType, "prolite")
@@ -44,8 +44,8 @@ final class CodexAppServerTests: XCTestCase {
     }
 
     func testAuthenticationRequiredError() throws {
-        let object = try jsonObject(authRequiredJSON)
-        XCTAssertTrue(CodexAppServerClient.isAuthenticationRequiredError(object))
+        let object = Data(authRequiredJSON.utf8)
+        XCTAssertTrue(try JSONDecoder().decode(CodexAppServerClient.ResponseHeader.self, from: object).requiresAuthentication)
         XCTAssertNil(CodexAppServerClient.parseRateLimits(object))
     }
 
@@ -86,7 +86,38 @@ final class CodexAppServerTests: XCTestCase {
         )
         let usage = CodexAppServerClient.usage(from: reading, now: Date())
         XCTAssertEqual(usage.balance?.remaining, 12.5)
-        XCTAssertEqual(usage.balance?.currencySymbol, "$")
+        XCTAssertEqual(usage.balance?.display, "12.50 credits")
+    }
+
+    func testNullAccountRetainsWorkspaceIDFromRateLimitsAndOmitsUnlimitedCredits() throws {
+        let account = CodexAppServerClient.parseAccount(try jsonObject(nullAccountJSON))
+        let limits = Data("""
+        {"id":3,"result":{"accountId":"workspace","rateLimits":{"planType":"plus",
+        "credits":{"hasCredits":true,"unlimited":true,"balance":"27339.98"}}}}
+        """.utf8)
+        let reading = CodexAccountReading(email: account?.email, planType: account?.planType,
+                                          rateLimits: CodexAppServerClient.parseRateLimits(limits))
+        let usage = CodexAppServerClient.usage(from: reading, now: Date())
+        XCTAssertNil(usage.accountEmail)
+        XCTAssertEqual(reading.accountID, "workspace")
+        XCTAssertEqual(usage.accountID, "workspace")
+        XCTAssertNil(usage.balance)
+    }
+
+    func testSilentAppServerTimesOutPromptly() async throws {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("codex-silent-\(UUID())")
+        try "#!/bin/sh\nexec /bin/sleep 8\n".write(to: script, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: script) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+
+        let start = ContinuousClock.now
+        do {
+            _ = try await CodexAppServerClient.readAccount(codexHome: nil, executable: script, timeout: 0.2)
+            XCTFail("Expected a timeout")
+        } catch {
+            XCTAssertEqual(error as? CodexAppServerError, .timeout)
+        }
+        XCTAssertLessThan(start.duration(to: .now), .seconds(4))
     }
 
     func testCandidatePathsOrdering() {
