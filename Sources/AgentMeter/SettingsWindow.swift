@@ -1596,7 +1596,7 @@ private struct DisplaySettingsTab: View {
 
                 Toggle(L("Show all limits in the nano window"), isOn: $settings.nanoShowsAllLimits)
             } footer: {
-                SettingsNote(L("Shows every limit in dropdown order, e.g. “Cx 8% (35%)” for the Codex 5-hour and weekly limits."))
+                SettingsNote(L("Shows every limit in dropdown order, e.g. “Cx 35% (8%)” for the Codex weekly and 5-hour limits."))
             }
 
             SettingsGroup {

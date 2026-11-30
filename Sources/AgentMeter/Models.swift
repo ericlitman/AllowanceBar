@@ -307,10 +307,45 @@ struct ProviderUsage: Equatable {
         self.accountEmail = accountEmail
     }
 
+    /// Windows ordered for display: within each group, longer primary windows
+    /// (such as weekly) come before shorter windows (such as 5-hour), with
+    /// model-scoped supplemental limits last. `windows` keeps provider order
+    /// for schema v1 snapshots and tie-breaking.
+    var displayWindows: [UsageWindow] {
+        Self.orderedForDisplay(windows)
+    }
+
+    static func orderedForDisplay(_ windows: [UsageWindow]) -> [UsageWindow] {
+        guard windows.count > 1 else { return windows }
+        var groupOrder: [String?] = []
+        var grouped: [String?: [(offset: Int, window: UsageWindow)]] = [:]
+        for (offset, window) in windows.enumerated() {
+            let group = displayGroupKey(for: window)
+            if grouped[group] == nil { groupOrder.append(group) }
+            grouped[group, default: []].append((offset, window))
+        }
+        return groupOrder.flatMap { group in
+            (grouped[group] ?? []).sorted { lhs, rhs in
+                let lhsScoped = lhs.window.shortName != nil
+                let rhsScoped = rhs.window.shortName != nil
+                if lhsScoped != rhsScoped { return !lhsScoped }
+                let lhsDuration = lhs.window.duration ?? 0
+                let rhsDuration = rhs.window.duration ?? 0
+                if lhsDuration != rhsDuration { return lhsDuration > rhsDuration }
+                return lhs.offset < rhs.offset
+            }.map(\.window)
+        }
+    }
+
+    private static func displayGroupKey(for window: UsageWindow) -> String? {
+        guard let separator = window.label.range(of: " · ") else { return nil }
+        return String(window.label[..<separator.lowerBound])
+    }
+
     /// The windows the menu bar text names: every one with `allWindows`
     /// (when there are several), else the most constrained one.
     func menuWindows(allWindows: Bool) -> [UsageWindow] {
-        if allWindows, windows.count > 1 { return windows }
+        if allWindows, windows.count > 1 { return displayWindows }
         return worstWindow.map { [$0] } ?? []
     }
 
@@ -320,8 +355,8 @@ struct ProviderUsage: Equatable {
     }
 
     /// Menu bar summary: percent when windows exist, balance otherwise.
-    /// With `allWindows`, every window shows in provider order: the first one
-    /// plain and the rest in parentheses, e.g. "8% (35%)".
+    /// With `allWindows`, every window shows in display order: the first one
+    /// plain and the rest in parentheses, e.g. "35% (8%)".
     /// `showsPace` adds each window's pace arrow after its percent, e.g. "38%↗".
     func menuSummary(
         direction: CountDirection,

@@ -46,7 +46,7 @@ final class PaceTests: XCTestCase {
             plan: nil,
             now: now
         )
-        XCTAssertEqual(claude.windows.map(\.duration), [week, 5 * 3600])
+        XCTAssertEqual(claude.windows.map(\.duration), [5 * 3600, week])
 
         XCTAssertEqual(CodexUsageReader.windowDuration(minutes: 300), 18_000)
         XCTAssertNil(CodexUsageReader.windowDuration(minutes: 0))
@@ -131,8 +131,8 @@ final class PaceTests: XCTestCase {
             asOf: now
         )
         // 38% used, 20% gone: ahead. 24% used, 50% gone: under. No length: no arrow.
-        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, showsPace: true, now: now), "38%↗ (24%↘, 10%)")
-        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, now: now), "38% (24%, 10%)")
+        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, showsPace: true, now: now), "24%↘ (38%↗, 10%)")
+        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, now: now), "24% (38%, 10%)")
         XCTAssertEqual(usage.menuSummary(direction: .used, showsPace: true, now: now), "38%↗")
     }
 

@@ -93,8 +93,8 @@ struct ClaudeProxyQuota: Equatable, Sendable {
             )
         }
         var windows = [
-            window(sevenDay, L("Weekly limit"), hours: 7 * 24),
             window(fiveHour, L("5h limit"), hours: 5),
+            window(sevenDay, L("Weekly limit"), hours: 7 * 24),
             fable,
         ].compactMap { $0 }
         var asOf = observedAt

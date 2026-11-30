@@ -92,7 +92,7 @@ enum MenuBarAccessibilitySummary {
             return text
         }
         if allWindows, usage.windows.count > 1 {
-            return usage.windows
+            return usage.displayWindows
                 .map { "\($0.label), \(phrase($0))" }
                 .joined(separator: "; ")
         }

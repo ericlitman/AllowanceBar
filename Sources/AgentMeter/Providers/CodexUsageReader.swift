@@ -148,17 +148,7 @@ struct CodexUsageReader {
                 ?? ISO8601DateFormatter.plain.date(from: timestamp)
         }
         let plan = rateLimits["plan_type"] as? String
-        return ProviderUsage(planName: CodexPlan.displayName(plan), windows: Self.orderedWindows(windows), asOf: asOf)
-    }
-
-    nonisolated static func orderedWindows(_ windows: [UsageWindow]) -> [UsageWindow] {
-        guard windows.count > 1 else { return windows }
-        return windows.enumerated().sorted { lhs, rhs in
-            let lDur = lhs.element.duration ?? 0
-            let rDur = rhs.element.duration ?? 0
-            if lDur != rDur { return lDur > rDur }
-            return lhs.offset < rhs.offset
-        }.map(\.element)
+        return ProviderUsage(planName: CodexPlan.displayName(plan), windows: windows, asOf: asOf)
     }
 
     private static func window(from dict: [String: Any]) -> UsageWindow? {

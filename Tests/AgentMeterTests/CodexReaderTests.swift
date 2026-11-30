@@ -11,12 +11,12 @@ final class CodexReaderTests: XCTestCase {
         let usage = try XCTUnwrap(CodexUsageReader.parse(line: sampleLine))
         XCTAssertEqual(usage.planName, "Pro")
         XCTAssertEqual(usage.windows.count, 2)
-        XCTAssertEqual(usage.windows[0].label, "Weekly limit")
-        XCTAssertEqual(usage.windows[0].usedPercent, 5.0)
-        XCTAssertEqual(usage.windows[1].label, "5h limit")
-        XCTAssertEqual(usage.windows[1].usedPercent, 12.5)
+        XCTAssertEqual(usage.windows[0].label, "5h limit")
+        XCTAssertEqual(usage.windows[0].usedPercent, 12.5)
+        XCTAssertEqual(usage.windows[1].label, "Weekly limit")
+        XCTAssertEqual(usage.windows[1].usedPercent, 5.0)
         XCTAssertEqual(
-            usage.windows[1].resetsAt,
+            usage.windows[0].resetsAt,
             Date(timeIntervalSince1970: 1_782_955_492)
         )
         XCTAssertNotNil(usage.asOf)

@@ -21,9 +21,9 @@ final class MuseCodeProviderTests: XCTestCase {
         let reading = try MuseServeClient.reading(account: object(account), refresh: object(refresh))
         let usage = MuseServeClient.usage(from: reading, now: Date())
         XCTAssertEqual(usage.planName, "Power Usage")
-        XCTAssertEqual(usage.windows.map(\.label), ["Weekly limit", "5h limit"])
-        XCTAssertEqual(usage.windows.map(\.usedPercent), [17, 42])
-        XCTAssertEqual(usage.windows.map(\.duration), [7 * 86_400, 5 * 3600])
+        XCTAssertEqual(usage.windows.map(\.label), ["5h limit", "Weekly limit"])
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [42, 17])
+        XCTAssertEqual(usage.windows.map(\.duration), [5 * 3600, 7 * 86_400])
         XCTAssertEqual(usage.asOf, Date(timeIntervalSince1970: 1_794_600_000))
         XCTAssertEqual(usage.accountEmail, "me@example.com")
     }
@@ -35,7 +35,7 @@ final class MuseCodeProviderTests: XCTestCase {
         let usage = MuseServeClient.usage(from: reading, now: Date())
         XCTAssertEqual(usage.planName, "everyday")
         XCTAssertNil(usage.accountEmail)
-        XCTAssertEqual(usage.windows.last?.usedPercent, 101)
+        XCTAssertEqual(usage.windows.first?.usedPercent, 101)
     }
 
     func testErrors() throws {
