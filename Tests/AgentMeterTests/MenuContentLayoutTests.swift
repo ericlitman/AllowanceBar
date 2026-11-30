@@ -22,11 +22,38 @@ final class MenuContentLayoutTests: XCTestCase {
         XCTAssertGreaterThan(document.frame.height, scroll.contentView.bounds.height)
         let viewport = long.host.convert(scroll.bounds, from: scroll)
         // Space outside the scroll viewport keeps the footer reachable.
-        XCTAssertGreaterThan(long.host.bounds.height - viewport.height, 50)
+        XCTAssertGreaterThanOrEqual(long.host.bounds.height - viewport.height, 30 + 3 * GlassStyle.inset)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: document.frame.height))
         scroll.reflectScrolledClipView(scroll.contentView)
         XCTAssertGreaterThan(scroll.contentView.bounds.origin.y, 0)
         XCTAssertEqual(long.host.convert(scroll.bounds, from: scroll), viewport)
+    }
+
+    @MainActor
+    func testPairedLimitsStayOnOneRowWithExactResetDates() throws {
+        _ = NSApplication.shared
+        let suite = "MenuContentLayoutTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.resetTimeStyle = .absolute
+        let reset = Date().addingTimeInterval(2 * 86400)
+        let windows = [
+            UsageWindow(label: "Weekly limit", usedPercent: 64, resetsAt: reset, duration: 7 * 86400),
+            UsageWindow(label: "Weekly (Fable)", usedPercent: 95, resetsAt: reset, duration: 7 * 86400, shortName: "Fable"),
+        ]
+        func meterHeight(_ windows: [UsageWindow], width: CGFloat) -> CGFloat {
+            let usage = ProviderUsage(planName: nil, windows: windows, asOf: nil)
+            let host = NSHostingView(rootView: UsageMetersView(providerName: "Claude", usage: usage, settings: settings)
+                .frame(width: width).fixedSize(horizontal: false, vertical: true))
+            return host.fittingSize.height
+        }
+        let inline = meterHeight(windows, width: 350)
+        let below = meterHeight(windows, width: 210)
+        let stacked = meterHeight(windows, width: 110)
+        XCTAssertGreaterThan(inline, 0)
+        XCTAssertGreaterThan(below, inline)
+        XCTAssertLessThan(below, stacked)
     }
 
     @MainActor

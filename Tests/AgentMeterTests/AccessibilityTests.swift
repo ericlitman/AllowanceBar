@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import AgentMeter
 
@@ -113,22 +114,21 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(summary, "Allowance Bar")
     }
 
-    func testUsageMeterSeverityThresholds() {
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(59.9), .normal)
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(60), .warning)
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(84.9), .warning)
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(85), .critical)
-    }
-
     func testUsageMeterSeverityQualifiers() {
         XCTAssertNil(UsageMeterSeverity.normal.qualifier)
         XCTAssertEqual(UsageMeterSeverity.warning.qualifier, "high usage")
         XCTAssertEqual(UsageMeterSeverity.critical.qualifier, "nearly used up")
     }
 
-    func testUsageMeterSeveritySymbols() {
-        XCTAssertNil(UsageMeterSeverity.normal.symbolName)
-        XCTAssertEqual(UsageMeterSeverity.warning.symbolName, "exclamationmark.triangle.fill")
-        XCTAssertEqual(UsageMeterSeverity.critical.symbolName, "exclamationmark.octagon.fill")
+    @MainActor
+    func testEmphasizedMenuBarValueHasOnlyTextAndRetainsSpokenSummary() {
+        let text = "Cx 95%"
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        for severity: MenuBarSeverity in [.warning, .critical] {
+            let image = MenuBarTitleRenderer.image(entries: [(text, severity, "codex")], accessibilityDescription: "Usage")
+            XCTAssertEqual(image.size.width, width)
+            XCTAssertEqual(image.accessibilityDescription, "Usage")
+        }
     }
 }

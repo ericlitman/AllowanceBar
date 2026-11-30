@@ -85,7 +85,7 @@ enum MenuBarAccessibilitySummary {
         now: Date
     ) -> String? {
         func phrase(_ window: UsageWindow) -> String {
-            var text = windowPhrase(window, countDirection: countDirection)
+            var text = windowPhrase(window, countDirection: countDirection, now: now)
             if includesPace, let pace = window.pace(now: now) {
                 text = appendQualifier(text, pace.phrase)
             }
@@ -97,6 +97,10 @@ enum MenuBarAccessibilitySummary {
                 .joined(separator: "; ")
         }
         if let worst = usage.worstWindow {
+            let severity = worst.severity(now: now)
+            if let alert = usage.windows.first(where: { $0.severity(now: now) > severity }) {
+                return "\(phrase(worst)); \(alert.label), \(phrase(alert))"
+            }
             return phrase(worst)
         }
         if let balance = usage.balance {
@@ -111,10 +115,11 @@ enum MenuBarAccessibilitySummary {
 
     nonisolated private static func windowPhrase(
         _ window: UsageWindow,
-        countDirection: CountDirection
+        countDirection: CountDirection,
+        now: Date
     ) -> String {
         var text = countDirection.accessibilityPercentPhrase(window.usedPercent)
-        if let qualifier = UsageMeterSeverity.forUsedPercent(window.usedPercent).qualifier {
+        if let qualifier = window.severity(now: now).qualifier {
             text = appendQualifier(text, qualifier)
         }
         return text

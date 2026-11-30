@@ -8,31 +8,44 @@ final class MenuBarEntriesTests: XCTestCase {
         asOf: nil
     )
 
-    func testSeverityBelowSixtyIsNormal() {
+    func testSeverityBelowSeventyFiveIsNormal() {
         let state = ProviderState.ready(ProviderUsage(
             planName: nil,
-            windows: [UsageWindow(label: "5h", usedPercent: 59.9, resetsAt: nil)],
+            windows: [UsageWindow(label: "5h", usedPercent: 74.9, resetsAt: nil)],
             asOf: nil
         ))
         XCTAssertEqual(MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5), .normal)
     }
 
-    func testSeverityAtSixtyIsWarning() {
+    func testSeverityAtSeventyFiveIsWarning() {
         let state = ProviderState.ready(ProviderUsage(
             planName: nil,
-            windows: [UsageWindow(label: "5h", usedPercent: 60, resetsAt: nil)],
+            windows: [UsageWindow(label: "5h", usedPercent: 75, resetsAt: nil)],
             asOf: nil
         ))
         XCTAssertEqual(MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5), .warning)
     }
 
-    func testSeverityAtEightyFiveIsCritical() {
+    func testSeverityAtNinetyIsCritical() {
         let state = ProviderState.ready(ProviderUsage(
             planName: nil,
-            windows: [UsageWindow(label: "5h", usedPercent: 85, resetsAt: nil)],
+            windows: [UsageWindow(label: "5h", usedPercent: 90, resetsAt: nil)],
             asOf: nil
         ))
         XCTAssertEqual(MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5), .critical)
+    }
+
+    func testMenuAndSpokenSummaryIdentifyTheAheadOfPaceWindow() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let state = ProviderState.ready(ProviderUsage(planName: nil, windows: [
+            UsageWindow(label: "Weekly", usedPercent: 80, resetsAt: now.addingTimeInterval(10), duration: 100),
+            UsageWindow(label: "Session", usedPercent: 73, resetsAt: now.addingTimeInterval(80), duration: 100),
+        ], asOf: now))
+        XCTAssertEqual(MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5, now: now), .warning)
+        let spoken = MenuBarAccessibilitySummary.providerSegment(
+            displayName: "Codex", state: state, countDirection: .used, balanceThreshold: 5, now: now
+        )
+        XCTAssertEqual(spoken, "Codex: 80% used; Session, 73% used, high usage")
     }
 
     func testStaleWinsOverHighPercent() {

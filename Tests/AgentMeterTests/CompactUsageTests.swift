@@ -11,7 +11,7 @@ final class CompactUsageTests: XCTestCase {
         settings.menuBarStyle = .icon
         let store = UsageStore(settings: settings, providers: [
             CompactProvider(id: "compact-a", usedPercent: 20),
-            CompactProvider(id: "compact-b", usedPercent: 70),
+            CompactProvider(id: "compact-b", usedPercent: 75),
         ])
 
         let deadline = Date().addingTimeInterval(3)
@@ -23,7 +23,7 @@ final class CompactUsageTests: XCTestCase {
         XCTAssertTrue(store.menuBarEntries.isEmpty)
         let entries = store.compactEntries
         XCTAssertEqual(entries.map(\.id), ["compact-a", "compact-b"])
-        XCTAssertEqual(entries.map(\.summary), ["20%", "70%"])
+        XCTAssertEqual(entries.map(\.summary), ["20%", "75%"])
         XCTAssertEqual(entries.map(\.severity), [.normal, .warning])
         XCTAssertTrue(entries[1].accessibilityLabel.contains("Compact provider"))
     }
@@ -37,7 +37,7 @@ final class CompactUsageTests: XCTestCase {
         settings.menuBarStyle = .compact
         let store = UsageStore(settings: settings, providers: [
             CompactProvider(id: "compact-a", usedPercent: 20),
-            CompactProvider(id: "compact-b", usedPercent: 70),
+            CompactProvider(id: "compact-b", usedPercent: 75),
         ])
 
         let deadline = Date().addingTimeInterval(3)

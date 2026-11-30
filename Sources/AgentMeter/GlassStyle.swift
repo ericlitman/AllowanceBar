@@ -6,7 +6,7 @@ import SwiftUI
 /// usage itself on quiet platters that sit on that glass.
 enum GlassStyle {
     /// Gap between a surface's edge and its platters, and between platters.
-    static let inset: CGFloat = 8
+    static let inset: CGFloat = 6
     /// Corner radius of a platter: the surface's radius minus the inset,
     /// so platter and surface corners stay concentric.
     static let platterRadius: CGFloat = 12
@@ -68,7 +68,7 @@ extension Font {
 
 /// A rounded platter that groups one provider's usage.
 struct PlatterModifier: ViewModifier {
-    var padding = EdgeInsets(top: 11, leading: 12, bottom: 12, trailing: 12)
+    var padding = EdgeInsets(top: 8, leading: 10, bottom: 9, trailing: 10)
 
     func body(content: Content) -> some View {
         content
@@ -97,12 +97,12 @@ struct InfoChip: View {
         // Names come from the providers (e.g. Google's "Google AI Pro"), so a
         // long one stays on one line and shows in full on hover.
         Text(text)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
             .background(Capsule().fill(Color.chipFill))
             .help(text)
     }
