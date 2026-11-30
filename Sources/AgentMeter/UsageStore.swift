@@ -260,12 +260,35 @@ final class UsageStore: ObservableObject {
         let matchesEmail = email?.caseInsensitiveCompare(login.email) == .orderedSame
         if login.kind == .codex, let id = entry.accountID, !id.isEmpty,
            let proxyID = login.accountID {
-            return (email == nil || matchesEmail) && id.caseInsensitiveCompare(proxyID) == .orderedSame
+            guard id.caseInsensitiveCompare(proxyID) == .orderedSame else { return false }
+            if email != nil {
+                guard matchesEmail else { return false }
+            } else {
+                guard !isSharedCodexPlan(login.planType), !isSharedCodexPlan(entry.planName),
+                      isPersonalCodexPlan(login.planType) || isPersonalCodexPlan(entry.planName) else {
+                    return false
+                }
+            }
+        } else if !matchesEmail {
+            return false
         }
-        guard matchesEmail else { return false }
         guard let localPlan = entry.planName,
               let proxyPlan = CodexPlan.displayName(login.planType) else { return true }
         return localPlan.caseInsensitiveCompare(proxyPlan) == .orderedSame
+    }
+
+    nonisolated private static func isPersonalCodexPlan(_ raw: String?) -> Bool {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "free", "plus", "pro", "prolite", "pro lite": return true
+        default: return false
+        }
+    }
+
+    nonisolated private static func isSharedCodexPlan(_ raw: String?) -> Bool {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "team", "business", "enterprise", "edu": return true
+        default: return false
+        }
     }
 
     /// The proxy login a local account shows, when exactly one fits it.
@@ -306,14 +329,14 @@ final class UsageStore: ObservableObject {
     /// Same as `credentialDidChange(for:)` for several providers, with one refresh.
     func credentialsDidChange(for providerIDs: [String]) {
         for providerID in providerIDs {
-            credentialGenerations[providerID, default: 0] += 1
+            let generation = credentialGenerations[providerID, default: 0] + 1
+            credentialGenerations[providerID] = generation
             states[providerID] = .loading
             if let provider = providers.first(where: { $0.id == providerID }) as? ClaudeAPIProvider {
                 let previous = credentialInvalidations[providerID]
-                let generation = credentialGenerations[providerID]
                 credentialInvalidations[providerID] = Task {
                     await previous?.value
-                    await provider.cache.invalidate(providerID: providerID)
+                    await provider.cache.invalidate(providerID: providerID, generation: generation)
                     if credentialGenerations[providerID] == generation {
                         credentialInvalidations[providerID] = nil
                     }
@@ -397,7 +420,12 @@ final class UsageStore: ObservableObject {
             guard credentialGenerations[provider.id, default: 0] == generation else { return }
         }
         do {
-            let usage = try await provider.fetch(forceRefresh: forceRefresh)
+            let usage: ProviderUsage
+            if let claudeAPI = provider as? ClaudeAPIProvider {
+                usage = try await claudeAPI.fetch(forceRefresh: forceRefresh, credentialGeneration: generation)
+            } else {
+                usage = try await provider.fetch(forceRefresh: forceRefresh)
+            }
             guard credentialGenerations[provider.id, default: 0] == generation,
                   providers.contains(where: { $0.id == provider.id }) else { return }
             states[provider.id] = .ready(usage)

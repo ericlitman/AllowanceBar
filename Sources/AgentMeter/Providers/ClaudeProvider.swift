@@ -449,8 +449,10 @@ struct ClaudeProvider: AccountConfigurableProvider {
             window(response.fiveHour, L("5h limit"), hours: 5),
             window(response.sevenDay, L("Weekly limit"), hours: 7 * 24),
             window(response.sevenDayOpus, L("Weekly (Opus)"), hours: 7 * 24, shortName: "Opus"),
-            window(response.sevenDaySonnet, L("Weekly (Sonnet)"), hours: 7 * 24, shortName: "Sonnet"),
         ].compactMap { $0 }
+        let legacySonnet = window(
+            response.sevenDaySonnet, L("Weekly (Sonnet)"), hours: 7 * 24, shortName: "Sonnet"
+        )
         for limit in response.limits ?? [] {
             guard limit.kind == "weekly_scoped",
                   let name = limit.modelName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { continue }
@@ -459,8 +461,17 @@ struct ClaudeProvider: AccountConfigurableProvider {
                     windows[index].resetsAt = limit.resetsAt
                 }
             } else if let percent = limit.percent {
-                windows.append(modelWeeklyWindow(model: name, usedPercent: percent, resetsAt: limit.resetsAt))
+                let isSonnet = name.caseInsensitiveCompare("Sonnet") == .orderedSame
+                windows.append(modelWeeklyWindow(
+                    model: isSonnet ? "Sonnet" : name,
+                    usedPercent: percent,
+                    resetsAt: limit.resetsAt ?? (isSonnet ? legacySonnet?.resetsAt : nil)
+                ))
             }
+        }
+        if let legacySonnet,
+           !windows.contains(where: { $0.shortName?.caseInsensitiveCompare("Sonnet") == .orderedSame }) {
+            windows.append(legacySonnet)
         }
 
         return ProviderUsage(planName: plan?.capitalized, windows: windows, asOf: now)

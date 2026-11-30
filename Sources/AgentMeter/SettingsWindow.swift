@@ -462,13 +462,7 @@ private struct ProviderPage: View {
     }
 
     private var labels: [String: ProviderGroup.AccountLabel] {
-        let emails = group.members.reduce(into: [String: String]()) { result, provider in
-            if let email = store.state(for: provider.id).usage?.accountEmail
-                ?? (provider as? CodexProvider)?.accountEmail {
-                result[provider.id] = email
-            }
-        }
-        return group.accountLabels(emails: emails)
+        store.accountLabels(for: group)
     }
 
     var body: some View {

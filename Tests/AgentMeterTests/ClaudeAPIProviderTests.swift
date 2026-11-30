@@ -282,6 +282,40 @@ final class ClaudeAPIProviderTests: XCTestCase {
         XCTAssertEqual(refreshed.planName, "refreshed")
     }
 
+    func testSupersededGenerationCannotCancelReplacementKeyFetch() async throws {
+        let cache = ClaudeAPIReportCache()
+        let providerID = "claude-api"
+        await cache.invalidate(providerID: providerID, generation: 1)
+
+        let replacementStarted = expectation(description: "Replacement key fetch starts")
+        let (releaseSignal, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let replacement = Task {
+            try await cache.fetch(providerID: providerID, key: "B", monthStart: start, now: now,
+                                  credentialGeneration: 1) {
+                replacementStarted.fulfill()
+                var signal = releaseSignal.makeAsyncIterator()
+                _ = await signal.next()
+                try Task.checkCancellation()
+                return ProviderUsage(planName: "replacement", windows: [], asOf: nil)
+            }
+        }
+        await fulfillment(of: [replacementStarted], timeout: 3)
+
+        do {
+            _ = try await cache.fetch(providerID: providerID, key: "A", monthStart: start, now: now,
+                                      credentialGeneration: 0) {
+                XCTFail("Superseded key started a fetch")
+                return ProviderUsage(planName: "superseded", windows: [], asOf: nil)
+            }
+            XCTFail("Expected the superseded fetch to throw CancellationError")
+        } catch is CancellationError {}
+
+        release.finish()
+        let report = try await replacement.value
+        XCTAssertEqual(report.planName, "replacement")
+    }
+
     func testManualRefreshBypassesFiveMinuteSuccessCache() async throws {
         let client = MockClaudeAPIClient()
         await client.set("/v1/organizations/cost_report", page: nil, body: costPage("100"))

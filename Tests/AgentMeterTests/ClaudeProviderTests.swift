@@ -119,8 +119,33 @@ final class ClaudeProviderTests: XCTestCase {
         let usage = ClaudeProvider.usage(from: response, plan: nil, now: Date())
         XCTAssertEqual(usage.windows.map(\.label), ["Weekly (Sonnet)"])
         XCTAssertEqual(usage.windows.first?.shortName, "Sonnet")
-        XCTAssertEqual(usage.windows.first?.usedPercent, 53)
+        XCTAssertEqual(usage.windows.first?.usedPercent, 80)
         XCTAssertEqual(usage.windows.first?.resetsAt, Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    func testScopedSonnetWithoutResetUsesLegacyReset() throws {
+        let json = """
+        {"seven_day_sonnet":{"utilization":53,"resets_at":"2026-07-08T00:00:00Z"},
+         "limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Sonnet"}},
+                    "percent":80,"resets_at":null}]}
+        """
+        let response = try JSONDecoder().decode(ClaudeProvider.UsageResponse.self, from: Data(json.utf8))
+        let usage = ClaudeProvider.usage(from: response, plan: nil, now: Date())
+        XCTAssertEqual(usage.windows.map(\.shortName), ["Sonnet"])
+        XCTAssertEqual(usage.windows.first?.usedPercent, 80)
+        XCTAssertEqual(usage.windows.first?.resetsAt, ISO8601DateFormatter().date(from: "2026-07-08T00:00:00Z"))
+    }
+
+    func testLegacySonnetIsUsedWhenScopedLimitsOmitSonnet() throws {
+        let json = """
+        {"seven_day_sonnet":{"utilization":53,"resets_at":"2026-07-08T00:00:00Z"},
+         "limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Opus"}},"percent":41}]}
+        """
+        let response = try JSONDecoder().decode(ClaudeProvider.UsageResponse.self, from: Data(json.utf8))
+        let usage = ClaudeProvider.usage(from: response, plan: nil, now: Date())
+        XCTAssertEqual(usage.windows.map(\.shortName), ["Opus", "Sonnet"])
+        XCTAssertEqual(usage.windows.last?.usedPercent, 53)
+        XCTAssertEqual(usage.windows.last?.resetsAt, ISO8601DateFormatter().date(from: "2026-07-08T00:00:00Z"))
     }
 
     private func makeCredentialsFile(expiresAt: Double) throws -> (directory: URL, file: URL) {

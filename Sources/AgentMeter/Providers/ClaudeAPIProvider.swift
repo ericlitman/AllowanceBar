@@ -44,6 +44,10 @@ struct ClaudeAPIProvider: AccountConfigurableProvider {
     }
 
     func fetch(forceRefresh: Bool) async throws -> ProviderUsage {
+        try await fetch(forceRefresh: forceRefresh, credentialGeneration: nil)
+    }
+
+    func fetch(forceRefresh: Bool, credentialGeneration: Int?) async throws -> ProviderUsage {
         guard let key = keyReader()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
             throw ProviderKeyError.missingKey(displayName)
         }
@@ -52,7 +56,10 @@ struct ClaudeAPIProvider: AccountConfigurableProvider {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let queryEnd = calendar.startOfDay(for: now).addingTimeInterval(86_400)
-        return try await cache.fetch(providerID: id, key: key, monthStart: monthStart, now: now, forceRefresh: forceRefresh) {
+        return try await cache.fetch(
+            providerID: id, key: key, monthStart: monthStart, now: now,
+            forceRefresh: forceRefresh, credentialGeneration: credentialGeneration
+        ) {
             try await Self.load(key: key, start: monthStart, queryEnd: queryEnd, observedAt: now, transport: transport)
         }
     }
@@ -271,6 +278,7 @@ actor ClaudeAPIReportCache {
         let keyDigest: Data
         let monthStart: Date
         let generation: UUID
+        let credentialGeneration: Int?
         var cached: ProviderUsage?
         var updatedAt: Date?
         var inFlight: Task<ProviderUsage, Error>?
@@ -279,8 +287,12 @@ actor ClaudeAPIReportCache {
     }
 
     private var entries: [String: Entry] = [:]
+    private var minimumGenerations: [String: Int] = [:]
 
-    func invalidate(providerID: String) {
+    func invalidate(providerID: String, generation: Int? = nil) {
+        if let generation {
+            minimumGenerations[providerID] = max(minimumGenerations[providerID, default: 0], generation)
+        }
         entries.removeValue(forKey: providerID)?.inFlight?.cancel()
     }
 
@@ -290,15 +302,37 @@ actor ClaudeAPIReportCache {
         monthStart: Date,
         now: Date,
         forceRefresh: Bool = false,
+        credentialGeneration: Int? = nil,
         load: @escaping @Sendable () async throws -> ProviderUsage
     ) async throws -> ProviderUsage {
+        if let credentialGeneration {
+            guard credentialGeneration >= minimumGenerations[providerID, default: 0] else {
+                throw CancellationError()
+            }
+            if let existingGeneration = entries[providerID]?.credentialGeneration,
+               credentialGeneration < existingGeneration {
+                throw CancellationError()
+            }
+        }
+
         let keyDigest = Data(SHA256.hash(data: Data(key.utf8)))
+        let existing = entries[providerID]
+        let entryCredentialGeneration = credentialGeneration ?? existing?.credentialGeneration
         var entry: Entry
-        if let existing = entries[providerID], existing.keyDigest == keyDigest, existing.monthStart == monthStart {
-            entry = existing
+        if let existing, existing.keyDigest == keyDigest, existing.monthStart == monthStart {
+            entry = Entry(
+                keyDigest: keyDigest, monthStart: monthStart, generation: existing.generation,
+                credentialGeneration: entryCredentialGeneration, cached: existing.cached,
+                updatedAt: existing.updatedAt, inFlight: existing.inFlight,
+                lastFailure: existing.lastFailure, failedAt: existing.failedAt
+            )
+            entries[providerID] = entry
         } else {
             invalidate(providerID: providerID)
-            entry = Entry(keyDigest: keyDigest, monthStart: monthStart, generation: UUID())
+            entry = Entry(
+                keyDigest: keyDigest, monthStart: monthStart, generation: UUID(),
+                credentialGeneration: entryCredentialGeneration
+            )
         }
 
         if let inFlight = entry.inFlight {
@@ -316,15 +350,23 @@ actor ClaudeAPIReportCache {
         entries[providerID] = entry
         do {
             let usage = try await task.value
-            guard entries[providerID]?.generation == entry.generation else { throw CancellationError() }
-            entries[providerID] = Entry(keyDigest: keyDigest, monthStart: monthStart, generation: entry.generation,
-                                        cached: usage, updatedAt: now)
+            guard let current = entries[providerID], current.generation == entry.generation else {
+                throw CancellationError()
+            }
+            entries[providerID] = Entry(
+                keyDigest: keyDigest, monthStart: monthStart, generation: current.generation,
+                credentialGeneration: current.credentialGeneration, cached: usage, updatedAt: now
+            )
             return usage
         } catch {
-            guard entries[providerID]?.generation == entry.generation else { throw CancellationError() }
+            guard let current = entries[providerID], current.generation == entry.generation else {
+                throw CancellationError()
+            }
             let safe = (error as? ClaudeAPIError) ?? .connectionFailed
-            entries[providerID] = Entry(keyDigest: keyDigest, monthStart: monthStart, generation: entry.generation,
-                                        lastFailure: safe, failedAt: now)
+            entries[providerID] = Entry(
+                keyDigest: keyDigest, monthStart: monthStart, generation: current.generation,
+                credentialGeneration: current.credentialGeneration, lastFailure: safe, failedAt: now
+            )
             throw safe
         }
     }

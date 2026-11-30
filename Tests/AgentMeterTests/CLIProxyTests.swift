@@ -270,7 +270,7 @@ final class CLIProxyTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
-        let login = CLIProxyLoginKey(kind: .codex, email: "proxy@example.com", accountID: "workspace")
+        let login = CLIProxyLoginKey(kind: .codex, email: "proxy@example.com", accountID: "workspace", planType: "plus")
         var proxy = CLIProxyAccountProvider(login: login)
         proxy.proxyConfig = { nil }
         let local = CodexProvider(codexHome: directory)
@@ -300,7 +300,8 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(snapshot.providers.map(\.id), [local.id])
         XCTAssertEqual(snapshot.providers.first?.accountEmail, login.email)
         store.proxyAccounts = [
-            .init(kind: .codex, authIndex: "a", email: login.email, disabled: false, chatgptAccountID: "workspace", priority: 2),
+            .init(kind: .codex, authIndex: "a", email: login.email, disabled: false,
+                  chatgptAccountID: "workspace", planType: "plus", priority: 2),
             .init(kind: .codex, authIndex: "b", email: login.email, disabled: false, chatgptAccountID: "other"),
         ]
         XCTAssertEqual(store.proxyPriority(for: local)?.place, 1)
@@ -321,6 +322,32 @@ final class CLIProxyTests: XCTestCase {
         let matching = CLIProxyLoginKey(kind: .codex, email: "Local@example.com", accountID: "workspace")
         XCTAssertNil(UsageStore.localDuplicate(of: other, in: local, logins: [other]))
         XCTAssertEqual(UsageStore.localDuplicate(of: matching, in: local, logins: [other, matching]), "Codex")
+    }
+
+    func testCodexTeamWorkspaceRequiresMatchingEmail() {
+        let login = CLIProxyLoginKey(kind: .codex, email: "local@example.com", accountID: "workspace", planType: "team")
+        let unknownUser = UsageStore.LocalAccount(
+            providerID: "codex", name: "Codex", email: nil, accountID: "workspace", planName: "Team"
+        )
+        let matchingUser = UsageStore.LocalAccount(
+            providerID: "codex", name: "Codex", email: "local@example.com", accountID: "workspace", planName: "Team"
+        )
+        XCTAssertNil(UsageStore.localDuplicate(of: login, in: [unknownUser], logins: [login]))
+        XCTAssertEqual(UsageStore.localDuplicate(of: login, in: [matchingUser], logins: [login]), "Codex")
+    }
+
+    func testCodexWorkspaceIDDoesNotDeduplicateDifferentPlans() {
+        let login = CLIProxyLoginKey(kind: .codex, email: "proxy@example.com", accountID: "workspace", planType: "pro")
+        let local = UsageStore.LocalAccount(
+            providerID: "codex", name: "Codex", email: nil, accountID: "workspace", planName: "Plus"
+        )
+        XCTAssertNil(UsageStore.localDuplicate(of: login, in: [local], logins: [login]))
+    }
+
+    func testCodexWorkspaceIDDoesNotDeduplicateWithoutEmailOrKnownPlan() {
+        let login = CLIProxyLoginKey(kind: .codex, email: "proxy@example.com", accountID: "workspace")
+        let local = UsageStore.LocalAccount(providerID: "codex", name: "Codex", email: nil, accountID: "workspace")
+        XCTAssertNil(UsageStore.localDuplicate(of: login, in: [local], logins: [login]))
     }
 
     private var directory: URL!
