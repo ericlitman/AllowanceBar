@@ -185,16 +185,17 @@ actor ClaudeModelLimitMemory {
         let fableName = entry?.windows.lazy.compactMap(\.shortName)
             .first { $0.lowercased().hasPrefix("fable") } ?? "Fable"
         let oldAnswer = entry?.answeredAt.flatMap { now.timeIntervalSince($0) >= Self.maxAge ? $0 : nil }
+        let activeCredits = entry?.resetCreditExpirations.filter { $0.map { $0 > now } ?? true } ?? []
         var usage = quota.usage(
             plan: plan,
             now: now,
             fableName: fableName,
             remembered: entry?.windows ?? [],
             rememberedAt: oldAnswer,
-            includesRememberedResetCredits: entry?.resetCreditExpirations.isEmpty == false
+            includesRememberedResetCredits: !activeCredits.isEmpty
         )
         guard let entry else { return (usage, false) }
-        usage.resetCreditExpirations = entry.resetCreditExpirations
+        usage.resetCreditExpirations = activeCredits
         return (usage, now.timeIntervalSince(entry.triedAt) < Self.maxAge)
     }
 

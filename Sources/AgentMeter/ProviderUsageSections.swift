@@ -110,11 +110,12 @@ struct ProviderModule: View {
 
     private func singleAccount(_ provider: any UsageProvider) -> some View {
         let state = state(for: provider)
+        let renewal = Self.renewalPresentation(automatic: renewals[provider.id], manual: settings.renewal(for: provider.id))
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 8) {
                 ProviderBadge(provider: provider, size: 20)
                 VStack(alignment: .leading, spacing: 1) {
-                    title(provider.displayName, url: provider.dashboardURL, renewalText: renewalText(for: provider))
+                    title(provider.displayName, url: provider.dashboardURL, renewalText: renewal.text)
                     if let codex = provider as? CodexProvider,
                        !codex.isPrimary,
                        let email = codex.accountEmail {
@@ -133,7 +134,7 @@ struct ProviderModule: View {
                     InfoChip(text: plan)
                 }
             }
-            ProviderStateContent(provider: provider, state: state, settings: settings)
+            ProviderStateContent(provider: provider, state: state, manualRenewal: renewal.manual, settings: settings)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(provider.displayName)
@@ -157,6 +158,9 @@ struct ProviderModule: View {
             }
             ForEach(group.members, id: \.id) { provider in
                 let label = labels[provider.id]
+                let renewal = Self.renewalPresentation(
+                    automatic: renewals[provider.id], manual: settings.renewal(for: provider.id)
+                )
                 AccountBlock(
                     provider: provider,
                     name: label?.name ?? provider.displayName,
@@ -164,7 +168,8 @@ struct ProviderModule: View {
                     state: state(for: provider),
                     plan: sharedPlan == nil ? state(for: provider).usage?.planName : nil,
                     priority: priorities[provider.id],
-                    renewalText: renewalText(for: provider),
+                    renewalText: renewal.text,
+                    manualRenewal: renewal.manual,
                     settings: settings
                 )
             }
@@ -189,8 +194,13 @@ struct ProviderModule: View {
         states[provider.id] ?? .loading
     }
 
-    private func renewalText(for provider: any UsageProvider) -> String? {
-        SubscriptionRenewalInfo.hoverText(auto: renewals[provider.id], manual: settings.renewal(for: provider.id))
+    static func renewalPresentation(
+        automatic: SubscriptionRenewalInfo?, manual: SubscriptionRenewal?, now: Date = .now
+    ) -> (text: String?, manual: SubscriptionRenewal?) {
+        if let text = SubscriptionRenewalInfo.hoverText(auto: automatic, manual: nil, now: now) {
+            return (text, nil)
+        }
+        return (SubscriptionRenewalInfo.hoverText(auto: nil, manual: manual, now: now), manual)
     }
 
     /// The provider name. With a dashboard it is a plain button rather than a
@@ -222,6 +232,7 @@ private struct AccountBlock: View {
     let plan: String?
     let priority: ProxyPriority?
     let renewalText: String?
+    let manualRenewal: SubscriptionRenewal?
     @ObservedObject var settings: SettingsStore
 
     var body: some View {
@@ -248,7 +259,7 @@ private struct AccountBlock: View {
                     ProxyPriorityCapsule(priority: priority)
                 }
             }
-            ProviderStateContent(provider: provider, state: state, settings: settings)
+            ProviderStateContent(provider: provider, state: state, manualRenewal: manualRenewal, settings: settings)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(provider.displayName)
@@ -277,6 +288,7 @@ private struct RenewalHover: ViewModifier {
 private struct ProviderStateContent: View {
     let provider: any UsageProvider
     let state: ProviderState
+    let manualRenewal: SubscriptionRenewal?
     @ObservedObject var settings: SettingsStore
 
     var body: some View {
@@ -318,8 +330,8 @@ private struct ProviderStateContent: View {
     @ViewBuilder
     private var subscriptionRenewalRow: some View {
         if provider.id == "codex" || provider.id.hasPrefix("codex:"),
-           let renewal = settings.renewal(for: provider.id) {
-            SubscriptionRenewalRow(renewal: renewal)
+           let manualRenewal {
+            SubscriptionRenewalRow(renewal: manualRenewal)
         }
     }
 }
@@ -401,6 +413,7 @@ struct UsageMetersView: View {
     let providerName: String
     let usage: ProviderUsage
     @ObservedObject var settings: SettingsStore
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     /// Data older than this gets its own "Data as of" line, e.g. limits
     /// CLIProxyAPI saw several minutes ago. Fresher data, including Codex's
@@ -444,10 +457,14 @@ struct UsageMetersView: View {
                             }
                             let item = credits.items[index]
                             if let tint = item.severity.textColor {
-                                Text(item.label)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(tint)
+                                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                    Text(item.label).monospacedDigit()
+                                    if differentiateWithoutColor, let symbol = item.severity.symbolName {
+                                        Image(systemName: symbol).accessibilityHidden(true)
+                                    }
+                                }
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(tint)
                             } else {
                                 Text(item.label)
                                     .font(.system(size: 10.5))
@@ -461,7 +478,7 @@ struct UsageMetersView: View {
                 .help(credits.exactDates)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L("Banked resets:"))
-                .accessibilityValue(credits.exactDates)
+                .accessibilityValue(credits.accessibilityValue)
             }
             if let asOf = usage.asOf, Date().timeIntervalSince(asOf) > Self.asOfThreshold {
                 Text(usage.apiUsage == nil
@@ -585,23 +602,34 @@ struct ResetCreditText {
     let items: [Item]
     let durations: String
     let exactDates: String
+    let accessibilityValue: String
 
     init?(expirations: [Date?], now: Date) {
         let dated = expirations.compactMap { $0 }.filter { $0 > now }.sorted()
         let dates: [Date?] = dated + expirations.filter { $0 == nil }
         guard !dates.isEmpty else { return nil }
+        func severity(for date: Date) -> UsageMeterSeverity {
+            let remaining = date.timeIntervalSince(now)
+            if remaining < Self.criticalThreshold { return .critical }
+            return remaining < Self.warningThreshold ? .warning : .normal
+        }
         var entries = dates.prefix(4).map { date -> Item in
             guard let date else { return Item(label: L("No expiry"), severity: .normal) }
-            let remaining = date.timeIntervalSince(now)
-            let severity: UsageMeterSeverity = remaining < Self.criticalThreshold
-                ? .critical
-                : (remaining < Self.warningThreshold ? .warning : .normal)
-            return Item(label: UsageWindow.shortDuration(until: date, now: now), severity: severity)
+            return Item(label: UsageWindow.shortDuration(until: date, now: now), severity: severity(for: date))
         }
         if dates.count > 4 { entries.append(Item(label: "+\(dates.count - 4)", severity: .normal)) }
         items = entries
         durations = entries.map(\.label).joined(separator: " · ")
-        exactDates = dates.map { $0?.formatted(date: .complete, time: .standard) ?? L("No expiry") }.joined(separator: "\n")
+        let dateLabels = dates.map { $0?.formatted(date: .complete, time: .standard) ?? L("No expiry") }
+        exactDates = dateLabels.joined(separator: "\n")
+        accessibilityValue = zip(dates, dateLabels).map { date, label in
+            guard let date else { return label }
+            switch severity(for: date) {
+            case .normal: return label
+            case .warning: return MenuBarAccessibilitySummary.appendQualifier(label, L("expiring soon"))
+            case .critical: return MenuBarAccessibilitySummary.appendQualifier(label, L("expiring very soon"))
+            }
+        }.joined(separator: "\n")
     }
 }
 

@@ -102,8 +102,8 @@ extension SubscriptionRenewalInfo {
         func label(_ format: String, _ date: Date) -> String {
             String(format: format, date.formatted(date: .abbreviated, time: .omitted))
         }
-        if let date = auto?.cancelsAt { return label(L("Cancels %@"), date) }
-        if let date = auto?.renewsAt {
+        if let date = auto?.cancelsAt, date > now { return label(L("Cancels %@"), date) }
+        if let date = auto?.renewsAt, date > now {
             let period: String?
             switch auto?.billingPeriod?.lowercased() {
             case "monthly": period = L("Monthly")
@@ -112,7 +112,7 @@ extension SubscriptionRenewalInfo {
             }
             return [label(L("Renews %@"), date), period].compactMap { $0 }.joined(separator: " · ")
         }
-        if let date = auto?.expiresAt { return label(L("Expires %@"), date) }
+        if let date = auto?.expiresAt, date > now { return label(L("Expires %@"), date) }
         return manual.map { label(L("Renews %@"), $0.nextRenewal(after: now)) }
     }
 }

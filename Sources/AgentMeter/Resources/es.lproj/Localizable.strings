@@ -844,6 +844,10 @@
 	<string>días</string>
 	<key>error</key>
 	<string>error</string>
+	<key>expiring soon</key>
+	<string>vence pronto</string>
+	<key>expiring very soon</key>
+	<string>vence muy pronto</string>
 	<key>high usage</key>
 	<string>uso elevado</string>
 	<key>hour</key>

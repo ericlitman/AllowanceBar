@@ -5821,6 +5821,38 @@
         }
       }
     },
+    "expiring soon": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "expiring soon"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vence pronto"
+          }
+        }
+      }
+    },
+    "expiring very soon": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "expiring very soon"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vence muy pronto"
+          }
+        }
+      }
+    },
     "No expiry": {
       "localizations": {
         "en": {

@@ -47,41 +47,49 @@ struct CodexProvider: UsageProvider {
     }
 
     func fetch() async throws -> ProviderUsage {
+        try await fetch(
+            sessionsRoot: codexHome.appendingPathComponent("sessions"),
+            cache: CodexAccountCache.shared
+        ) { try await CodexAppServerClient.readAccount(codexHome: $0) }
+    }
+
+    func fetch(
+        sessionsRoot: URL,
+        cache: CodexAccountCache,
+        readAccount: (URL) async throws -> CodexAccountReading
+    ) async throws -> ProviderUsage {
         let now = Date()
         let providerID = id
         let primary = isPrimary
         let home = codexHome
-        let sessionsRoot = home.appendingPathComponent("sessions")
         let logReader = CodexUsageReader(sessionsRoot: sessionsRoot)
 
-        let cached = await MainActor.run {
-            CodexAccountCache.shared.cachedReading(
-                for: providerID,
-                maxAge: CodexAppServerClient.pollInterval
-            )
+        func activeCredits(_ reading: CodexAccountReading?) -> [Date?] {
+            let now = Date()
+            return reading?.rateLimits?.resetCreditExpirations.filter { $0.map { $0 > now } ?? true } ?? []
         }
+
+        let cached = await cache.cachedReading(for: providerID, maxAge: CodexAppServerClient.pollInterval)
         if let cached {
             if primary, var logUsage = try? logReader.readUsage(),
                let logAsOf = logUsage.asOf,
                logAsOf > cached.timestamp {
                 logUsage.accountEmail = cached.reading.email
-                logUsage.resetCreditExpirations = cached.reading.rateLimits?.resetCreditExpirations ?? []
+                logUsage.resetCreditExpirations = activeCredits(cached.reading)
                 return logUsage
             }
             return CodexAppServerClient.usage(from: cached.reading, now: now)
         }
 
         do {
-            let reading = try await CodexAppServerClient.readAccount(codexHome: home)
+            let reading = try await readAccount(home)
             DebugLog.write("codex app-server \(providerID): ok (email present: \(reading.email != nil), limits: \(reading.rateLimits != nil))")
-            await MainActor.run {
-                CodexAccountCache.shared.store(reading, for: providerID, at: now)
-            }
+            await cache.store(reading, for: providerID, at: now)
             if primary, var logUsage = try? logReader.readUsage(),
                let logAsOf = logUsage.asOf,
                logAsOf > now {
                 logUsage.accountEmail = reading.email
-                logUsage.resetCreditExpirations = reading.rateLimits?.resetCreditExpirations ?? []
+                logUsage.resetCreditExpirations = activeCredits(reading)
                 return logUsage
             }
             return CodexAppServerClient.usage(from: reading, now: now)
@@ -89,9 +97,12 @@ struct CodexProvider: UsageProvider {
             DebugLog.write("codex app-server \(providerID): failed: \(error)")
             if primary {
                 var usage = try logReader.readUsage()
-                let reading = await CodexAccountCache.shared.lastReading(for: providerID)
-                usage.accountEmail = reading?.email
-                usage.resetCreditExpirations = reading?.rateLimits?.resetCreditExpirations ?? []
+                let (email, recentReading) = await MainActor.run {
+                    (cache.lastEmail(for: providerID),
+                     cache.cachedReading(for: providerID, maxAge: CodexAppServerClient.pollInterval)?.reading)
+                }
+                usage.accountEmail = email
+                usage.resetCreditExpirations = activeCredits(recentReading)
                 return usage
             }
             if case CodexAppServerError.notSignedIn = error {

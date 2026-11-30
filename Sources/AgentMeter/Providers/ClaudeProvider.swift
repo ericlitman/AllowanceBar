@@ -372,6 +372,7 @@ struct ClaudeProvider: AccountConfigurableProvider {
         }
         var (data, http) = try await send(usageURL, agent: usageUserAgent)
         if retryPlainUsage(status: http.statusCode, body: data) {
+            try await rateLimits.check(key)
             (data, http) = try await send(plainUsageURL, agent: userAgent)
         }
         if http.statusCode == 401 { throw ClaudeError.notSignedIn }

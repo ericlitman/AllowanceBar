@@ -480,6 +480,10 @@
 	<string>data is stale</string>
 	<key>error</key>
 	<string>error</string>
+	<key>expiring soon</key>
+	<string>expiring soon</string>
+	<key>expiring very soon</key>
+	<string>expiring very soon</string>
 	<key>high usage</key>
 	<string>high usage</string>
 	<key>loading</key>

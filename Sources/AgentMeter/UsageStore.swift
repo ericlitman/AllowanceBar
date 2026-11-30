@@ -281,23 +281,25 @@ final class UsageStore: ObservableObject {
 
     func subscriptionRenewal(for provider: any UsageProvider) -> SubscriptionRenewalInfo? {
         if let renewal = state(for: provider.id).usage?.subscriptionRenewal { return renewal }
-        guard let local = localAccountEmails(among: [provider]).first,
-              let login = Self.proxyLogin(for: local, among: proxyLogins),
-              settings.mode(for: login.providerID) != .off else { return nil }
+        guard let login = codexRenewalLogin(for: provider, among: proxyLogins) else { return nil }
         return codexRenewals[login] ?? state(for: login.providerID).usage?.subscriptionRenewal
+    }
+
+    private func codexRenewalLogin(
+        for provider: any UsageProvider, among logins: [CLIProxyLoginKey]
+    ) -> CLIProxyLoginKey? {
+        guard ProviderAccountConfig.baseProviderID(of: provider.id) == "codex",
+              let local = localAccountEmails(among: [provider]).first, local.planName != nil,
+              let login = Self.proxyLogin(for: local, among: logins), login.planType != nil,
+              settings.mode(for: login.providerID) != .off else { return nil }
+        return login
     }
 
     private func refreshLocalCodexRenewals() async {
         renewalRefresh += 1
         let generation = renewalRefresh
         let logins = proxyLogins
-        let matched = Set(visibleProviders.compactMap { provider -> CLIProxyLoginKey? in
-            guard let local = localAccountEmails(among: [provider]).first,
-                  ProviderAccountConfig.baseProviderID(of: local.providerID) == "codex",
-                  let login = Self.proxyLogin(for: local, among: logins),
-                  settings.mode(for: login.providerID) != .off else { return nil }
-            return login
-        })
+        let matched = Set(visibleProviders.compactMap { codexRenewalLogin(for: $0, among: logins) })
         var renewals: [CLIProxyLoginKey: SubscriptionRenewalInfo] = [:]
         await withTaskGroup(of: (CLIProxyLoginKey, SubscriptionRenewalInfo?).self) { group in
             for login in matched {

@@ -74,6 +74,20 @@ final class UsageExtrasTests: XCTestCase {
         XCTAssertTrue(cleared.usage.resetCreditExpirations.isEmpty)
     }
 
+    func testExpiredRememberedClaudeCreditsDoNotBackdateFreshProxyUsage() async {
+        let memory = ClaudeModelLimitMemory()
+        let oldAnswer = now.addingTimeInterval(-ClaudeModelLimitMemory.maxAge - 1)
+        var usage = ProviderUsage(planName: nil, windows: [], asOf: oldAnswer)
+        usage.resetCreditExpirations = [now.addingTimeInterval(-1), now]
+        await memory.remember(usage, email: "a@example.com", now: oldAnswer)
+
+        let quota = ClaudeProxyQuota(observedAt: now, fiveHour: .init(usedPercent: 80), sevenDay: nil)
+        let result = await memory.complete(quota, plan: nil, email: "a@example.com", now: now)
+
+        XCTAssertEqual(result.usage.asOf, now)
+        XCTAssertTrue(result.usage.resetCreditExpirations.isEmpty)
+    }
+
     func testBothCodexCreditFormatsSkipMalformedAndUnavailableEntries() throws {
         let credits = """
         {"credits":[7,{"status":"available","expiresAt":1000},{"status":"available","expires_at":"1970-01-01T00:16:41Z"},
@@ -114,6 +128,16 @@ final class UsageExtrasTests: XCTestCase {
         XCTAssertEqual(ResetCreditText(expirations: [nil], now: now)?.items.map(\.severity), [.normal])
     }
 
+    func testResetCreditAccessibilityValueNamesExpirationSeverity() throws {
+        let dates: [Date?] = [now.addingTimeInterval(3600), now.addingTimeInterval(5 * 86_400), nil]
+        let text = try XCTUnwrap(ResetCreditText(expirations: dates, now: now))
+        let values = text.accessibilityValue.components(separatedBy: "\n")
+        XCTAssertEqual(values.count, 3)
+        XCTAssertTrue(values[0].hasSuffix(L("expiring very soon")))
+        XCTAssertTrue(values[1].hasSuffix(L("expiring soon")))
+        XCTAssertEqual(values[2], L("No expiry"))
+    }
+
     func testRenewalHoverChoosesCancellationRenewalExpirationAndManualDate() throws {
         func parse(_ json: String) throws -> SubscriptionRenewalInfo {
             try JSONDecoder().decode(SubscriptionRenewalInfo.self, from: Data(json.utf8))
@@ -127,11 +151,34 @@ final class UsageExtrasTests: XCTestCase {
         XCTAssertEqual(text, "Renews " + (try XCTUnwrap(auto.renewsAt)).formatted(date: .abbreviated, time: .omitted) + " · Monthly")
         var canceled = auto
         canceled.cancelsAt = now
-        XCTAssertEqual(SubscriptionRenewalInfo.hoverText(auto: canceled, manual: manual), "Cancels " + now.formatted(date: .abbreviated, time: .omitted))
+        let earlier = now.addingTimeInterval(-1)
+        XCTAssertEqual(SubscriptionRenewalInfo.hoverText(auto: canceled, manual: manual, now: earlier), "Cancels " + now.formatted(date: .abbreviated, time: .omitted))
         let expires = try parse(#"{"active_until":1000,"will_renew":false}"#)
-        XCTAssertEqual(SubscriptionRenewalInfo.hoverText(auto: expires, manual: manual), "Expires " + now.formatted(date: .abbreviated, time: .omitted))
+        XCTAssertEqual(SubscriptionRenewalInfo.hoverText(auto: expires, manual: manual, now: earlier), "Expires " + now.formatted(date: .abbreviated, time: .omitted))
         XCTAssertEqual(try parse(#"{"active_until":1000,"will_renew":true}"#).renewsAt, now)
         XCTAssertEqual(SubscriptionRenewalInfo.hoverText(auto: nil, manual: manual, now: now), "Renews " + now.formatted(date: .abbreviated, time: .omitted))
+    }
+
+    func testRenewalHoverFallsBackToManualWhenAutomaticDatesHavePassed() {
+        let manualDate = now.addingTimeInterval(86_400)
+        let manual = SubscriptionRenewal(anchorDate: manualDate, platform: .chatgpt, remindDaysBefore: 0)
+        let automatic = SubscriptionRenewalInfo(renewsAt: now, expiresAt: now, cancelsAt: now.addingTimeInterval(-1))
+
+        XCTAssertNil(SubscriptionRenewalInfo.hoverText(auto: automatic, manual: nil, now: now))
+        XCTAssertEqual(
+            SubscriptionRenewalInfo.hoverText(auto: automatic, manual: manual, now: now),
+            String(format: L("Renews %@"), manualDate.formatted(date: .abbreviated, time: .omitted))
+        )
+    }
+
+    @MainActor
+    func testAutomaticCancellationHidesManualRenewalRowUntilCancellationPasses() {
+        let manual = SubscriptionRenewal(anchorDate: now, platform: .chatgpt, remindDaysBefore: 0)
+        let cancellation = now.addingTimeInterval(1)
+        let automatic = SubscriptionRenewalInfo(cancelsAt: cancellation)
+
+        XCTAssertNil(ProviderModule.renewalPresentation(automatic: automatic, manual: manual, now: now).manual)
+        XCTAssertEqual(ProviderModule.renewalPresentation(automatic: automatic, manual: manual, now: cancellation).manual, manual)
     }
 
     func testResetCreditCacheExpiresAfterFifteenMinutesAndDropsFailedResults() async {

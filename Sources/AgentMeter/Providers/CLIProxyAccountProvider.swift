@@ -132,7 +132,7 @@ struct CLIProxyAccountProvider: UsageProvider {
         let client = CLIProxyClient(config: config, session: session)
         guard let accounts = try? await client.logins(cache: accountCache),
               let account = accounts.first(where: { !$0.disabled && login.matches($0) }) else { return nil }
-        return await client.codexRenewal(account)
+        return await client.codexRenewal(account, accountCache: accountCache)
     }
 
     func fetch() async throws -> ProviderUsage {
@@ -154,6 +154,7 @@ struct CLIProxyAccountProvider: UsageProvider {
         let usage = try await Self.usage(
             for: account,
             client: client,
+            accountCache: accountCache,
             planCache: planCache,
             modelLimits: modelLimits,
             usageRequests: claudeUsageRequests,
@@ -167,6 +168,7 @@ struct CLIProxyAccountProvider: UsageProvider {
     static func usage(
         for account: CLIProxyClient.Account,
         client: CLIProxyClient,
+        accountCache: CLIProxyAccountCache = .shared,
         planCache: CLIProxyPlanCache = .shared,
         modelLimits: ClaudeModelLimitMemory = .shared,
         usageRequests: ClaudeUsageRequests = .shared,
@@ -209,12 +211,16 @@ struct CLIProxyAccountProvider: UsageProvider {
                 usage = fromHeaders
             }
         case .codex:
-            async let renewal = client.codexRenewal(account)
-            async let credits = client.codexResetCredits(account, forceRefresh: forceRefresh)
             let data = try await client.codexUsage(account)
             usage = try codexUsage(from: data, fallbackPlan: account.planType, now: now)
+            async let renewal = Deadline.value(within: 2) {
+                await client.codexRenewal(account, accountCache: accountCache)
+            }
+            async let credits = Deadline.value(within: 2) {
+                await client.codexResetCredits(account, forceRefresh: forceRefresh, accountCache: accountCache)
+            }
             usage.subscriptionRenewal = await renewal
-            usage.resetCreditExpirations = await credits
+            usage.resetCreditExpirations = await credits ?? []
         case .antigravity:
             async let plan = client.plan(for: account, cache: planCache)
             let data = try await client.antigravityUsage(account)
