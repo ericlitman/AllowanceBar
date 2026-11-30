@@ -101,7 +101,7 @@ enum MenuBarAccessibilitySummary {
         }
         if let balance = usage.balance {
             var text = balance.accessibilityPhrase
-            if balance.kind == .remaining, balance.remaining < balanceThreshold {
+            if !balance.isCredits, balance.kind == .remaining, balance.remaining < balanceThreshold {
                 text = appendQualifier(text, L("low balance"))
             }
             return text

@@ -260,6 +260,8 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     // MARK: - Antigravity
 
+    static let antigravityClaudeGPTGroup = L("Claude & GPT")
+
     /// Parses `retrieveUserQuotaSummary`: groups of models (e.g. "Gemini
     /// Models"), each with a 5-hour and a weekly bucket.
     static func antigravityUsage(from data: Data, plan: String? = nil, now: Date) throws -> ProviderUsage {
@@ -277,7 +279,8 @@ struct CLIProxyAccountProvider: UsageProvider {
                 (group["displayName"] ?? group["display_name"]) as? String,
                 index: groupIndex
             )
-            let header = groupName.caseInsensitiveCompare("Claude and GPT") == .orderedSame ? "Claude & GPT" : groupName
+            let header = groupName.caseInsensitiveCompare("Claude and GPT") == .orderedSame
+                ? antigravityClaudeGPTGroup : groupName
             let buckets = (group["buckets"] as? [[String: Any]] ?? [])
                 .compactMap { bucket -> (order: Int, window: UsageWindow)? in
                     guard let remaining = fraction(bucket["remainingFraction"] ?? bucket["remaining_fraction"]) else {

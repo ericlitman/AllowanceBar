@@ -69,7 +69,7 @@ struct ProviderUsageSections: View {
                 let usage = store.displayState(for: provider.id).usage
                 let meterGroups = MeterGroup.groups(usage?.windows ?? [])
                 let limitLines = meterGroups.reduce(0) { total, group in
-                    total + group.lineCount(showsHeader: meterGroups.count > 1)
+                    total + group.lineCount(groupCount: meterGroups.count)
                 }
                 let lines = max(1, limitLines) + (usage?.balance != nil ? 1 : 0) + (usage?.extraUsage != nil ? 1 : 0)
                 return total + lines + (group.members.count > 1 ? 1 : 0)
@@ -369,7 +369,7 @@ extension ProviderState {
     }
 }
 
-private struct MeterGroup {
+struct MeterGroup {
     let name: String?
     let windows: [UsageWindow]
 
@@ -382,9 +382,13 @@ private struct MeterGroup {
         }
     }
 
-    func lineCount(showsHeader: Bool) -> Int {
+    func header(groupCount: Int) -> String? {
+        groupCount > 1 || name != "Gemini" ? name : nil
+    }
+
+    func lineCount(groupCount: Int) -> Int {
         let rows = windows.count == 3 ? 1 : (windows.count + 1) / 2
-        return rows + (showsHeader && name != nil ? 1 : 0)
+        return rows + (header(groupCount: groupCount) == nil ? 0 : 1)
     }
 }
 
@@ -428,7 +432,7 @@ struct UsageMetersView: View {
         let groups = MeterGroup.groups(usage.windows)
         return ForEach(groups, id: \.name) { group in
             VStack(alignment: .leading, spacing: 2) {
-                if groups.count > 1, let name = group.name {
+                if let name = group.header(groupCount: groups.count) {
                     Text(name)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -578,7 +582,7 @@ private struct BalanceRow: View {
     @ObservedObject var settings: SettingsStore
 
     private var isLowBalance: Bool {
-        balance.kind == .remaining && balance.remaining < settings.balanceNotificationThreshold
+        !balance.isCredits && balance.kind == .remaining && balance.remaining < settings.balanceNotificationThreshold
     }
 
     var body: some View {

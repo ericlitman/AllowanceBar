@@ -5853,6 +5853,38 @@
         }
       }
     },
+    "Claude & GPT": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude & GPT"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude y GPT"
+          }
+        }
+      }
+    },
+    "Cap %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cap %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Límite %@"
+          }
+        }
+      }
+    },
     "Extra usage": {
       "localizations": {
         "en": {

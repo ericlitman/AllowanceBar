@@ -287,7 +287,7 @@ final class UsageStore: ObservableObject {
         if !settings.showsBalance(for: providerID) { usage.balance = nil }
         usage.extraUsage = nil
         if ProviderAccountConfig.baseProviderID(of: providerID) == CLIProxyLoginKind.antigravity.baseProviderID {
-            usage.windows.removeAll { $0.groupName == "Claude & GPT" }
+            usage.windows.removeAll { $0.groupName == CLIProxyAccountProvider.antigravityClaudeGPTGroup }
         }
         if case .stale(_, let error, let since) = state {
             return .stale(usage, error: error, since: since)

@@ -71,8 +71,7 @@ struct ClaudeProxyQuota: Equatable, Sendable {
         now: Date = Date(),
         fableName: String = "Fable",
         remembered: [UsageWindow] = [],
-        rememberedAt: Date? = nil,
-        includesRememberedExtras: Bool = false
+        rememberedAt: Date? = nil
     ) -> ProviderUsage {
         func ended(_ window: Window) -> Bool {
             window.resetsAt.map { $0 <= now } ?? false
@@ -98,7 +97,7 @@ struct ClaudeProxyQuota: Equatable, Sendable {
             window(sevenDay, L("Weekly limit"), hours: 7 * 24),
             fable,
         ].compactMap { $0 }
-        var asOf = includesRememberedExtras ? min(observedAt, rememberedAt ?? observedAt) : observedAt
+        var asOf = observedAt
         for window in remembered where !windows.contains(where: { $0.label == window.label }) {
             let ended = window.resetsAt.map { $0 <= now } ?? false
             windows.append(ended
@@ -148,10 +147,16 @@ actor ClaudeModelLimitMemory {
 
     /// Remembers the per-model limits of a usage answer, also when it has
     /// none, so an account without them needs no further request.
-    func remember(_ usage: ProviderUsage, email: String?, now: Date = Date()) {
+    func remember(
+        _ usage: ProviderUsage,
+        email: String?,
+        includesExtraUsage: Bool = true,
+        now: Date = Date()
+    ) {
         guard let key = Self.key(email) else { return }
         entries[key] = Entry(windows: usage.windows.filter { $0.shortName != nil },
-                             extraUsage: usage.extraUsage, answeredAt: now, triedAt: now)
+                             extraUsage: includesExtraUsage ? usage.extraUsage : entries[key]?.extraUsage,
+                             answeredAt: now, triedAt: now)
     }
 
     /// A usage request that failed waits as long as an answer, so header
@@ -186,8 +191,7 @@ actor ClaudeModelLimitMemory {
             now: now,
             fableName: fableName,
             remembered: entry?.windows ?? [],
-            rememberedAt: oldAnswer,
-            includesRememberedExtras: entry?.extraUsage != nil
+            rememberedAt: oldAnswer
         )
         guard let entry else { return (usage, false) }
         usage.extraUsage = entry.extraUsage

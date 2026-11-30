@@ -122,6 +122,8 @@
 	<string>Cache read tokens</string>
 	<key>Cancel</key>
 	<string>Cancel</string>
+	<key>Cap %@</key>
+	<string>Cap %@</string>
 	<key>ChatGPT</key>
 	<string>ChatGPT</string>
 	<key>Check connection</key>
@@ -132,6 +134,8 @@
 	<string>Choose a folder other than %@</string>
 	<key>Choose regular or clear glass for the window background.</key>
 	<string>Choose regular or clear glass for the window background.</string>
+	<key>Claude &amp; GPT</key>
+	<string>Claude &amp; GPT</string>
 	<key>Claude API reporting access denied (HTTP 403); check key scope and account eligibility</key>
 	<string>Claude API reporting access denied (HTTP 403); check key scope and account eligibility</string>
 	<key>Claude API reporting key rejected (HTTP 401)</key>

@@ -66,7 +66,7 @@ struct ThresholdTracker {
         balance: BalanceInfo,
         threshold: Double
     ) -> Bool {
-        guard balance.kind == .remaining else { return false }
+        guard !balance.isCredits, balance.kind == .remaining else { return false }
         let key = "balance.\(providerID)"
         let remaining = balance.remaining
 
@@ -205,7 +205,7 @@ final class NotificationManager {
             postNotification(provider: provider, window: window)
         }
 
-        if settings.showsBalance(for: provider.id), let balance = usage.balance,
+        if let balance = usage.balance,
            tracker.balanceCrossings(
                providerID: provider.id,
                balance: balance,

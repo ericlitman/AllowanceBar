@@ -59,14 +59,14 @@ struct ClaudeProvider: AccountConfigurableProvider {
         if let fromHeaders, fromHeaders.isComplete { return fromHeaders.usage }
         do {
             var usage = try await fetchUsage(forceRefresh: forceRefresh)
-            // The proxy login's email when there is one, as with the proxy's
-            // numbers: they look the memory up with it, and the duplicate
-            // proxy row stays hidden. It may differ from Claude Code's email
-            // (`cliProxyClaudeEmails`).
+            let sourceEmail = usage.accountEmail
             if let email = fromHeaders?.usage.accountEmail { usage.accountEmail = email }
             // A free plan's note isn't an answer from Anthropic: it must not
             // replace the remembered per-model limits.
-            if usage.note == nil { await modelLimits.remember(usage, email: usage.accountEmail) }
+            if usage.note == nil, let email = usage.accountEmail {
+                let matchesSource = sourceEmail?.caseInsensitiveCompare(email) == .orderedSame
+                await modelLimits.remember(usage, email: email, includesExtraUsage: matchesSource)
+            }
             return usage
         } catch {
             // Recent numbers from the proxy beat an error; only their

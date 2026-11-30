@@ -853,7 +853,7 @@ extension MenuBarSeverity {
     }
 }
 
-private struct CompactWindowMeter: View {
+struct CompactWindowMeter: View {
     let providerName: String
     let window: UsageWindow
     @ObservedObject var settings: SettingsStore
@@ -921,10 +921,12 @@ private struct CompactWindowMeter: View {
         .help(tooltip(pace: pace, now: now))
     }
 
-    /// The limit's short name, e.g. "5h" or "Week"; the account's name has
-    /// its own column.
+    nonisolated static func label(for window: UsageWindow) -> String {
+        [window.groupName, window.shortLabel].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private var label: some View {
-        Text(window.shortLabel)
+        Text(Self.label(for: window))
             .font(.system(size: 12, weight: .semibold))
             .lineLimit(1)
             .fixedSize()

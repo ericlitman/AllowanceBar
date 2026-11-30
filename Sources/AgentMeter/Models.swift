@@ -301,7 +301,9 @@ struct ExtraUsageInfo: Equatable, Sendable {
         func amount(_ value: Double) -> String {
             value.formatted(.currency(code: currencyCode).precision(.fractionLength(value == value.rounded() ? 0 : 2)))
         }
-        guard let used else { return nil }
+        guard let used else {
+            return limit.map { String(format: L("Cap %@"), amount($0)) }
+        }
         return [amount(used), limit.map(amount)].compactMap { $0 }.joined(separator: " / ")
     }
 }

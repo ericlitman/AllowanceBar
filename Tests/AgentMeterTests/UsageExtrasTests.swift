@@ -43,7 +43,15 @@ final class UsageExtrasTests: XCTestCase {
         XCTAssertNil(try claude(unconfigured).extraUsage)
     }
 
-    func testClaudeHeadersReuseExtrasForTheSameAccountUntilTheNextAnswer() async throws {
+    func testExtraUsageShowsTheConfiguredCapWhenSpendIsUnknown() throws {
+        let usage = try claude("""
+        {"extra_usage":{"is_enabled":true,"used_credits":null,"monthly_limit":20000,"utilization":10}}
+        """)
+        let label = try XCTUnwrap(usage.extraUsage?.spendLabel)
+        XCTAssertTrue(label.contains("$200"))
+    }
+
+    func testClaudeHeadersReuseExtrasWithoutBackdatingTheLimits() async throws {
         let memory = ClaudeModelLimitMemory()
         let usage = try claude("""
         {"extra_usage":{"is_enabled":true,"utilization":45}}
@@ -55,10 +63,10 @@ final class UsageExtrasTests: XCTestCase {
         XCTAssertEqual(same.usage.extraUsage, usage.extraUsage)
         let later = now.addingTimeInterval(ClaudeModelLimitMemory.maxAge)
         let freshHeaders = ClaudeProxyQuota(observedAt: later, fiveHour: .init(usedPercent: 90), sevenDay: nil)
-        let stale = await memory.complete(freshHeaders, plan: nil, email: "a@example.com", now: later)
-        XCTAssertFalse(stale.isComplete)
-        XCTAssertEqual(stale.usage.extraUsage, usage.extraUsage)
-        XCTAssertEqual(stale.usage.asOf, now)
+        let fresh = await memory.complete(freshHeaders, plan: nil, email: "a@example.com", now: later)
+        XCTAssertFalse(fresh.isComplete)
+        XCTAssertEqual(fresh.usage.extraUsage, usage.extraUsage)
+        XCTAssertEqual(fresh.usage.asOf, freshHeaders.observedAt)
         let other = await memory.complete(quota, plan: nil, email: "b@example.com", now: now)
         XCTAssertNil(other.usage.extraUsage)
         await memory.remember(try claude("{}"), email: "a@example.com", now: now)
