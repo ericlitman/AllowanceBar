@@ -106,13 +106,14 @@ enum MenuBarAccessibilitySummary {
             }
             return text
         }
-        return usage.note
+        return usage.windows.isEmpty ? usage.note : L("Disabled")
     }
 
     nonisolated private static func windowPhrase(
         _ window: UsageWindow,
         countDirection: CountDirection
     ) -> String {
+        guard !window.isDisabled else { return L("Disabled") }
         var text = countDirection.accessibilityPercentPhrase(window.usedPercent)
         if let qualifier = UsageMeterSeverity.forUsedPercent(window.usedPercent).qualifier {
             text = appendQualifier(text, qualifier)

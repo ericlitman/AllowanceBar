@@ -30,6 +30,10 @@ final class CodexAccountCache {
         entries[providerID] = Entry(reading: reading, timestamp: timestamp)
     }
 
+    func lastReading(for providerID: String) -> CodexAccountReading? {
+        entries[providerID]?.reading
+    }
+
     func lastEmail(for providerID: String) -> String? {
         entries[providerID]?.reading.email
     }

@@ -23,6 +23,21 @@ final class GeminiProviderTests: XCTestCase {
         XCTAssertEqual(usage.windows[2].usedPercent, 0.0, accuracy: 0.001)
     }
 
+    func testGeminiFourAndOtherGeminiModelsKeepTheirWorstQuota() {
+        let reset = "2026-07-02T00:00:00Z"
+        for model in ["neon", "carbon", "argon", "hydrogen"] {
+            let response = GeminiProvider.QuotaResponse(buckets: [
+                .init(remainingFraction: 0.9, resetTime: nil, modelId: "gemini-4-neon"),
+                .init(remainingFraction: 0.25, resetTime: reset, modelId: "gemini-4-\(model)"),
+                .init(remainingFraction: 0.5, resetTime: nil, modelId: "gemini-experimental"),
+            ])
+            let usage = GeminiProvider.usage(from: response, plan: nil, now: Date())
+            XCTAssertEqual(usage.windows.map(\.label), ["Gemini 4 (24h)", "Other (24h)"])
+            XCTAssertEqual(usage.windows.map(\.usedPercent), [75, 50])
+            XCTAssertEqual(usage.windows.first?.resetsAt, ISO8601DateFormatter().date(from: reset))
+        }
+    }
+
     func testUsageMappingIgnoresUnknownModels() throws {
         let json = #"{"buckets":[{"modelId":"imagen-3","remainingFraction":0.5,"resetTime":null}]}"#
         let response = try JSONDecoder().decode(GeminiProvider.QuotaResponse.self, from: Data(json.utf8))

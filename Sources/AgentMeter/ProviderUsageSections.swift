@@ -367,6 +367,20 @@ extension ProviderState {
     }
 }
 
+private struct MeterGroup {
+    let name: String?
+    let windows: [UsageWindow]
+
+    static func groups(_ windows: [UsageWindow]) -> [Self] {
+        let grouped = Dictionary(grouping: windows, by: \.groupName)
+        var seen = Set<String?>()
+        return windows.compactMap { window in
+            guard seen.insert(window.groupName).inserted else { return nil }
+            return Self(name: window.groupName, windows: grouped[window.groupName] ?? [])
+        }
+    }
+}
+
 struct UsageMetersView: View {
     let providerName: String
     let usage: ProviderUsage
@@ -404,29 +418,48 @@ struct UsageMetersView: View {
 
     @ViewBuilder
     private var limits: some View {
-        let meters = ForEach(usage.windows, id: \.label) { window in
+        let groups = MeterGroup.groups(usage.windows)
+        if groups.count == 1, let group = groups.first, group.name == nil {
+            meters(for: group.windows)
+        } else {
+            ForEach(groups, id: \.name) { group in
+                VStack(alignment: .leading, spacing: 3) {
+                    if let name = group.name {
+                        Text(name)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    meters(for: group.windows)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func meters(for windows: [UsageWindow]) -> some View {
+        let meters = ForEach(windows, id: \.label) { window in
             WindowMeter(providerName: providerName, window: window, settings: settings)
         }
-        if usage.windows.count > 1 {
+        if windows.count > 1 {
             // Three limits (Claude's 5h, week and Fable) share one row, with
             // each reset under its bar. Otherwise two limits per row when
             // they fit, and one per row for long model names.
             ViewThatFits(in: .horizontal) {
-                if usage.windows.count == 3 {
+                if windows.count == 3 {
                     Grid(alignment: .leading, horizontalSpacing: 12) {
                         GridRow(alignment: .top) {
-                            ForEach(usage.windows, id: \.label) { window in
+                            ForEach(windows, id: \.label) { window in
                                 WindowMeter(providerName: providerName, window: window, settings: settings, resetBelow: true)
                             }
                         }
                     }
                 }
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-                    ForEach(Array(stride(from: 0, to: usage.windows.count, by: 2)), id: \.self) { start in
+                    ForEach(Array(stride(from: 0, to: windows.count, by: 2)), id: \.self) { start in
                         GridRow(alignment: .top) {
-                            WindowMeter(providerName: providerName, window: usage.windows[start], settings: settings)
-                            if start + 1 < usage.windows.count {
-                                WindowMeter(providerName: providerName, window: usage.windows[start + 1], settings: settings)
+                            WindowMeter(providerName: providerName, window: windows[start], settings: settings)
+                            if start + 1 < windows.count {
+                                WindowMeter(providerName: providerName, window: windows[start + 1], settings: settings)
                             } else {
                                 Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                             }
@@ -577,9 +610,7 @@ private struct WindowMeter: View {
                 }
                 Spacer(minLength: 4)
                 SeverityValueLabel(
-                    // "% left" or "% used" comes from the Display setting and
-                    // is spoken; the bare percent keeps two limits per row.
-                    text: settings.countDirection.percentLabel(window.usedPercent, menuBar: true),
+                    text: window.menuLabel(direction: settings.countDirection, showsPace: false, now: now),
                     symbolName: severity.symbolName,
                     tint: severity.textColor
                 )
@@ -598,7 +629,7 @@ private struct WindowMeter: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(meterAccessibilityLabel)
         .accessibilityValue(meterAccessibilityValue(at: now))
-        .help(tooltip(pace: pace, now: now))
+        .help(window.tooltip(pace: pace, direction: settings.countDirection, now: now))
     }
 
     @ViewBuilder
@@ -622,28 +653,19 @@ private struct WindowMeter: View {
     }
 
     private var progressValue: Double {
-        settings.countDirection.displayPercent(window.usedPercent)
+        window.isDisabled ? 0 : settings.countDirection.displayPercent(window.usedPercent)
     }
 
     private var severity: UsageMeterSeverity {
-        UsageMeterSeverity.forUsedPercent(window.usedPercent)
+        UsageMeterSeverity.forWindow(window)
     }
 
     private var meterAccessibilityLabel: String {
         String(format: L("%@, %@"), providerName, window.label)
     }
 
-    /// The full reset sentence and, with pace on, how the limit is pacing.
-    private func tooltip(pace: UsagePace?, now: Date) -> String {
-        let parts = [
-            window.resetDescription(style: .absolute, now: now),
-            pace.map { PaceDescription.tooltip(pace: $0, window: window, direction: settings.countDirection, now: now) },
-        ]
-        return parts.compactMap { $0 }.joined(separator: "\n")
-    }
-
     private func meterAccessibilityValue(at now: Date) -> String {
-        var value = settings.countDirection.accessibilityPercentPhrase(window.usedPercent)
+        var value = window.isDisabled ? L("Disabled") : settings.countDirection.accessibilityPercentPhrase(window.usedPercent)
         if let reset = window.resetDescription(style: settings.resetTimeStyle, now: now) {
             value = "\(value), \(reset)"
         }
@@ -654,6 +676,17 @@ private struct WindowMeter: View {
             value = "\(value), \(pace.phrase)"
         }
         return value
+    }
+}
+
+extension UsageWindow {
+    func tooltip(pace: UsagePace?, direction: CountDirection, now: Date) -> String {
+        [
+            detail,
+            isDisabled ? L("Disabled") : nil,
+            resetDescription(style: .absolute, now: now),
+            pace.map { PaceDescription.tooltip(pace: $0, window: self, direction: direction, now: now) },
+        ].compactMap { $0 }.joined(separator: "\n")
     }
 }
 

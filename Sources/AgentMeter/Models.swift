@@ -40,18 +40,27 @@ struct UsageWindow: Equatable {
     /// The name for tight layouts when it isn't derived from `label`, e.g.
     /// "Fable" for Claude's "Weekly (Fable)".
     let shortName: String?
+    let groupName: String?
+    let detail: String?
+    let isDisabled: Bool
 
     init(
         label: String,
         usedPercent: Double,
         resetsAt: Date?,
         duration: TimeInterval? = nil,
-        shortName: String? = nil
+        shortName: String? = nil,
+        groupName: String? = nil,
+        detail: String? = nil,
+        isDisabled: Bool = false
     ) {
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
         self.duration = duration
+        self.groupName = groupName
+        self.detail = detail
+        self.isDisabled = isDisabled
         self.shortName = shortName
     }
 
@@ -59,7 +68,7 @@ struct UsageWindow: Equatable {
     /// length or reset is unknown, or `now` falls outside the window (stale
     /// data after a reset, or a reset farther away than one window).
     func elapsedFraction(now: Date = Date()) -> Double? {
-        guard let resetsAt, let duration, duration > 0 else { return nil }
+        guard !isDisabled, let resetsAt, let duration, duration > 0 else { return nil }
         let left = resetsAt.timeIntervalSince(now)
         guard left > 0, left <= duration else { return nil }
         return (duration - left) / duration
@@ -68,6 +77,7 @@ struct UsageWindow: Equatable {
     /// The window's value in the menu bar text, e.g. "38%" or, with
     /// `showsPace`, "38%↗".
     func menuLabel(direction: CountDirection, showsPace: Bool, now: Date = Date()) -> String {
+        guard !isDisabled else { return "—" }
         let percent = direction.percentLabel(usedPercent, menuBar: true)
         guard showsPace, let pace = pace(now: now) else { return percent }
         return percent + pace.arrow
@@ -287,6 +297,7 @@ struct ProviderUsage: Equatable {
     /// The signed-in account's email, when the provider knows it. Used to
     /// show a CLIProxyAPI login only once when it is also on this Mac.
     var accountEmail: String?
+    var accountID: String?
     /// Why an account has no limits to show, in place of "No usage data"
     /// (e.g. a Claude account without a paid plan).
     var note: String?
@@ -297,7 +308,8 @@ struct ProviderUsage: Equatable {
         asOf: Date?,
         balance: BalanceInfo? = nil,
         apiUsage: APIUsageSummary? = nil,
-        accountEmail: String? = nil
+        accountEmail: String? = nil,
+        accountID: String? = nil
     ) {
         self.planName = planName
         self.windows = windows
@@ -305,6 +317,7 @@ struct ProviderUsage: Equatable {
         self.balance = balance
         self.apiUsage = apiUsage
         self.accountEmail = accountEmail
+        self.accountID = accountID
     }
 
     /// The windows the menu bar text names: every one with `allWindows`
@@ -316,7 +329,7 @@ struct ProviderUsage: Equatable {
 
     /// The most constrained window, used for the menu bar summary.
     var worstWindow: UsageWindow? {
-        windows.max(by: { $0.usedPercent < $1.usedPercent })
+        windows.lazy.filter { !$0.isDisabled }.max(by: { $0.usedPercent < $1.usedPercent })
     }
 
     /// Menu bar summary: percent when windows exist, balance otherwise.

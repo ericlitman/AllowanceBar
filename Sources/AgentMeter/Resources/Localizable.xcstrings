@@ -1,6 +1,22 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Disabled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desactivado"
+          }
+        }
+      }
+    },
     "Last checked %@": {
       "localizations": {
         "en": {
@@ -5801,6 +5817,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pon el panel diminuto de pie para un lado de la pantalla, con un medidor para cada límite."
+          }
+        }
+      }
+    },
+    "Claude & GPT": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude & GPT"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude y GPT"
+          }
+        }
+      }
+    },
+    "Gemini 4 (24h)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini 4 (24h)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini 4 (24 h)"
+          }
+        }
+      }
+    },
+    "Other (24h)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other (24h)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otros (24 h)"
+          }
+        }
+      }
+    },
+    "Weekly (Sonnet)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weekly (Sonnet)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Semanal (Sonnet)"
           }
         }
       }

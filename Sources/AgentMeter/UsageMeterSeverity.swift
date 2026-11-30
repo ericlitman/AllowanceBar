@@ -13,6 +13,11 @@ enum UsageMeterSeverity: Equatable {
         }
     }
 
+    nonisolated static func forWindow(_ window: UsageWindow) -> Self {
+        guard !window.isDisabled else { return .normal }
+        return forUsedPercent(window.usedPercent)
+    }
+
     nonisolated var qualifier: String? {
         switch self {
         case .normal: return nil

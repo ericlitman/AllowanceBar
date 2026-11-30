@@ -880,7 +880,7 @@ private struct CompactWindowMeter: View {
                 }
                 .frame(width: labelWidth, alignment: .leading)
             UsageMeterBar(
-                percent: countDirection.displayPercent(window.usedPercent),
+                percent: window.isDisabled ? 0 : countDirection.displayPercent(window.usedPercent),
                 severity: severity,
                 paceMarkerPercent: settings.showsPace ? countDirection.paceMarkerPercent(for: window, now: now) : nil,
                 height: 5
@@ -888,7 +888,7 @@ private struct CompactWindowMeter: View {
             .frame(width: Self.barWidth)
             // Severity is never shown by color alone.
             SeverityValueLabel(
-                text: countDirection.percentLabel(window.usedPercent, menuBar: true),
+                text: window.menuLabel(direction: countDirection, showsPace: false, now: now),
                 symbolName: severity.symbolName,
                 tint: severity.textColor,
                 font: .meterValue(size: 12)
@@ -924,7 +924,7 @@ private struct CompactWindowMeter: View {
     /// The limit's short name, e.g. "5h" or "Week"; the account's name has
     /// its own column.
     private var label: some View {
-        Text(window.shortLabel)
+        Text([window.groupName, window.shortLabel].compactMap { $0 }.joined(separator: " · "))
             .font(.system(size: 12, weight: .semibold))
             .lineLimit(1)
             .fixedSize()

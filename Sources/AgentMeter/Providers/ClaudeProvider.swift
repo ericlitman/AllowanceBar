@@ -376,6 +376,7 @@ struct ClaudeProvider: AccountConfigurableProvider {
         let fiveHour: Window?
         let sevenDay: Window?
         let sevenDayOpus: Window?
+        var sevenDaySonnet: Window?
         /// Every limit again in a newer form. Only `weekly_scoped` entries
         /// are new: one per model with its own weekly limit (Fable).
         var limits: [Limit]? = nil
@@ -384,6 +385,7 @@ struct ClaudeProvider: AccountConfigurableProvider {
             case fiveHour = "five_hour"
             case sevenDay = "seven_day"
             case sevenDayOpus = "seven_day_opus"
+            case sevenDaySonnet = "seven_day_sonnet"
             case limits
         }
 
@@ -447,14 +449,14 @@ struct ClaudeProvider: AccountConfigurableProvider {
             window(response.fiveHour, L("5h limit"), hours: 5),
             window(response.sevenDay, L("Weekly limit"), hours: 7 * 24),
             window(response.sevenDayOpus, L("Weekly (Opus)"), hours: 7 * 24, shortName: "Opus"),
+            window(response.sevenDaySonnet, L("Weekly (Sonnet)"), hours: 7 * 24, shortName: "Sonnet"),
         ].compactMap { $0 }
         for limit in response.limits ?? [] {
             guard limit.kind == "weekly_scoped",
                   let name = limit.modelName?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
                   let percent = limit.percent else { continue }
             let scoped = modelWeeklyWindow(model: name, usedPercent: percent, resetsAt: limit.resetsAt)
-            // The labels are the window's identity (alerts, dropdown rows).
-            guard !windows.contains(where: { $0.label == scoped.label }) else { continue }
+            guard !windows.contains(where: { $0.shortName?.caseInsensitiveCompare(name) == .orderedSame }) else { continue }
             windows.append(scoped)
         }
 
@@ -523,7 +525,7 @@ enum ClaudeError: LocalizedError {
         case .usageUnavailable(let retryAt):
             return L("Anthropic doesn't share this account's usage. Trying again at \(retryAt.formatted(date: .omitted, time: .shortened))")
         case .badResponse: return L("Unexpected response from Anthropic")
-        case .httpStatus(let code): return L("Anthropic returned HTTP \(code))")
+        case .httpStatus(let code): return L("Anthropic returned HTTP \(code)")
         }
     }
 
@@ -533,5 +535,16 @@ enum ClaudeError: LocalizedError {
         case .notSignedIn, .refreshRequired, .keychainUnavailable: return true
         case .rateLimited, .usageUnavailable, .badResponse, .httpStatus: return false
         }
+    }
+}
+
+extension ClaudeProvider.UsageResponse {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        fiveHour = try values.decodeIfPresent(Window.self, forKey: .fiveHour)
+        sevenDay = try values.decodeIfPresent(Window.self, forKey: .sevenDay)
+        sevenDayOpus = try values.decodeIfPresent(Window.self, forKey: .sevenDayOpus)
+        sevenDaySonnet = try? values.decode(Window.self, forKey: .sevenDaySonnet)
+        limits = try values.decodeIfPresent([Limit].self, forKey: .limits)
     }
 }

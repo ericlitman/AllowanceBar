@@ -49,7 +49,14 @@ final class CodexReaderTests: XCTestCase {
         guard FileManager.default.fileExists(atPath: reader.sessionsRoot.path) else {
             throw XCTSkip("No ~/.codex/sessions directory on this machine")
         }
-        let usage = try reader.readUsage()
+        let usage: ProviderUsage
+        do {
+            usage = try reader.readUsage()
+        } catch CodexReadError.noSessions {
+            throw XCTSkip("No Codex session files on this machine")
+        } catch CodexReadError.noRateLimitsFound {
+            throw XCTSkip("Recent Codex sessions on this machine have no rate-limit snapshot")
+        }
         XCTAssertFalse(usage.windows.isEmpty)
         for window in usage.windows {
             XCTAssertGreaterThanOrEqual(window.usedPercent, 0)

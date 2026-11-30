@@ -227,6 +227,22 @@ final class ClaudeAPIProviderTests: XCTestCase {
         XCTAssertEqual(failureCount, 2)
     }
 
+    func testDifferentAPIKeysKeepIndependentCachedReports() async throws {
+        let cache = ClaudeAPIReportCache()
+        for key in ["first", "second"] {
+            _ = try await cache.fetch(key: key, monthStart: start, now: now) {
+                ProviderUsage(planName: key, windows: [], asOf: nil)
+            }
+        }
+        for key in ["first", "second"] {
+            let usage = try await cache.fetch(key: key, monthStart: start, now: now.addingTimeInterval(299)) {
+                XCTFail("Reloaded a fresh report for \(key)")
+                throw ClaudeAPIError.connectionFailed
+            }
+            XCTAssertEqual(usage.planName, key)
+        }
+    }
+
     func testManualRefreshBypassesFiveMinuteSuccessCache() async throws {
         let client = MockClaudeAPIClient()
         await client.set("/v1/organizations/cost_report", page: nil, body: costPage("100"))

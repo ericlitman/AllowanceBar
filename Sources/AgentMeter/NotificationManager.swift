@@ -25,7 +25,7 @@ struct ThresholdTracker {
     ) -> [UsageWindow] {
         var result: [UsageWindow] = []
 
-        for window in usage.windows {
+        for window in usage.windows where !window.isDisabled {
             let key = "\(providerID)|\(window.label)"
             // Reset estimates can drift while a limit remains exhausted. Only
             // a later window after the notified deadline has elapsed re-arms.
@@ -107,7 +107,7 @@ struct PaceTracker {
 
     mutating func alerts(providerID: String, usage: ProviderUsage, now: Date = Date()) -> [UsageWindow] {
         var result: [UsageWindow] = []
-        for window in usage.windows {
+        for window in usage.windows where !window.isDisabled {
             let key = "\(providerID)|\(window.label)"
             if let notified = notifiedResetsAt[key] {
                 guard notified <= now else { continue }

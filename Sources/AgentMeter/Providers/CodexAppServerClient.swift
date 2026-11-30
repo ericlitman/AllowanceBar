@@ -4,6 +4,7 @@ struct CodexAccountReading: Equatable, Sendable {
     let email: String?
     let planType: String?
     let rateLimits: CodexRateLimits?
+    var accountID: String? { rateLimits?.accountID }
 }
 
 struct CodexRateLimits: Equatable, Sendable {
@@ -12,6 +13,7 @@ struct CodexRateLimits: Equatable, Sendable {
     let limitId: String?
     let planType: String?
     let credits: CodexCredits?
+    var accountID: String?
 }
 
 struct CodexWindow: Equatable, Sendable {
@@ -72,9 +74,10 @@ enum CodexAppServerClient {
 
     nonisolated static func readAccount(
         codexHome: URL?,
+        executable: URL? = nil,
         timeout: TimeInterval = 15
     ) async throws -> CodexAccountReading {
-        guard let executable = resolveCodexExecutable() else {
+        guard let executable = executable ?? resolveCodexExecutable() else {
             throw CodexAppServerError.codexNotFound
         }
 
@@ -114,6 +117,7 @@ enum CodexAppServerClient {
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(timeout))
+                if process.isRunning { process.terminate() }
                 throw CodexAppServerError.timeout
             }
 
@@ -158,7 +162,9 @@ enum CodexAppServerClient {
             planName: CodexPlan.displayName(rawPlan),
             windows: windows,
             asOf: now,
-            balance: balance
+            balance: balance,
+            accountEmail: reading.email,
+            accountID: reading.accountID
         )
     }
 
@@ -185,7 +191,9 @@ enum CodexAppServerClient {
               let rateLimits = result["rateLimits"] as? [String: Any] else {
             return nil
         }
-        return rateLimitsFromDict(rateLimits)
+        var limits = rateLimitsFromDict(rateLimits)
+        limits.accountID = result["accountId"] as? String
+        return limits
     }
 
     nonisolated static func isAuthenticationRequiredError(_ json: [String: Any]) -> Bool {

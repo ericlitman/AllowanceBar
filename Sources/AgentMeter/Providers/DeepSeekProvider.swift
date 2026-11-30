@@ -131,7 +131,7 @@ enum DeepSeekError: LocalizedError {
         switch self {
         case .badResponse: return L("Unexpected response from DeepSeek")
         case .invalidKey: return L("DeepSeek key rejected — check the key in Settings")
-        case .httpStatus(let code): return L("DeepSeek returned HTTP \(code))")
+        case .httpStatus(let code): return L("DeepSeek returned HTTP \(code)")
         }
     }
 }

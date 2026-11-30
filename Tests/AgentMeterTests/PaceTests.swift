@@ -36,6 +36,15 @@ final class PaceTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(CountDirection.remaining.paceMarkerPercent(for: w, now: now)), 25, accuracy: 0.0001)
     }
 
+    func testDisabledWindowHasNoPaceOrMarker() {
+        let w = UsageWindow(label: "Weekly limit", usedPercent: 95, resetsAt: now.addingTimeInterval(week / 2),
+                            duration: week, isDisabled: true)
+        XCTAssertNil(w.elapsedFraction(now: now))
+        XCTAssertNil(w.pace(now: now))
+        XCTAssertNil(CountDirection.used.paceMarkerPercent(for: w, now: now))
+        XCTAssertEqual(UsageMeterSeverity.forWindow(w), .normal)
+    }
+
     func testProvidersReportWindowLength() {
         let claude = ClaudeProvider.usage(
             from: .init(

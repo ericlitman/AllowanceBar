@@ -118,7 +118,7 @@ enum MoonshotError: LocalizedError {
         switch self {
         case .badResponse: return L("Unexpected response from Kimi")
         case .invalidKey: return L("Kimi key rejected — check the key in Settings")
-        case .httpStatus(let code): return L("Kimi returned HTTP \(code))")
+        case .httpStatus(let code): return L("Kimi returned HTTP \(code)")
         }
     }
 }

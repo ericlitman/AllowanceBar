@@ -48,6 +48,24 @@ final class MenuBarEntriesTests: XCTestCase {
         XCTAssertEqual(MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5), .stale)
     }
 
+    func testDisabledWindowsDoNotRaiseSeverityAndAreAnnouncedAsDisabled() {
+        let disabled = UsageWindow(label: "Disabled quota", usedPercent: 100, resetsAt: nil, isDisabled: true)
+        let enabled = UsageWindow(label: "Available quota", usedPercent: 65, resetsAt: nil)
+        let state = ProviderState.ready(ProviderUsage(planName: nil, windows: [disabled, enabled], asOf: nil))
+        XCTAssertEqual(MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5), .warning)
+        XCTAssertEqual(state.usage?.worstWindow, enabled)
+
+        let summary = MenuBarAccessibilitySummary.providerSegment(
+            displayName: "Antigravity", state: state, countDirection: .used, balanceThreshold: 5, allWindows: true
+        )
+        XCTAssertTrue(summary.contains("Disabled quota, Disabled"))
+        let disabledState = ProviderState.ready(ProviderUsage(planName: nil, windows: [disabled], asOf: nil))
+        XCTAssertEqual(MenuBarTitleRenderer.severity(for: disabledState, balanceThreshold: 5), .normal)
+        XCTAssertEqual(MenuBarAccessibilitySummary.providerSegment(
+            displayName: "Antigravity", state: disabledState, countDirection: .used, balanceThreshold: 5
+        ), "Antigravity: Disabled")
+    }
+
     func testBalanceBelowThresholdIsWarning() {
         let state = ProviderState.ready(ProviderUsage(
             planName: nil,

@@ -109,6 +109,18 @@ private actor MockClaudeKeychainReader {
 }
 
 final class ClaudeProviderTests: XCTestCase {
+    func testSonnetIsNotDuplicatedByScopedLimits() throws {
+        let json = """
+        {"seven_day_sonnet":{"utilization":53},
+         "limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"sonnet"}},"percent":80}]}
+        """
+        let response = try JSONDecoder().decode(ClaudeProvider.UsageResponse.self, from: Data(json.utf8))
+        let usage = ClaudeProvider.usage(from: response, plan: nil, now: Date())
+        XCTAssertEqual(usage.windows.map(\.label), ["Weekly (Sonnet)"])
+        XCTAssertEqual(usage.windows.first?.shortName, "Sonnet")
+        XCTAssertEqual(usage.windows.first?.usedPercent, 53)
+    }
+
     private func makeCredentialsFile(expiresAt: Double) throws -> (directory: URL, file: URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ClaudeProviderTests-\(UUID().uuidString)", isDirectory: true)

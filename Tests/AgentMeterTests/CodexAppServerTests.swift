@@ -2,6 +2,35 @@ import XCTest
 @testable import AgentMeter
 
 final class CodexAppServerTests: XCTestCase {
+    func testNullAccountRetainsWorkspaceIDFromRateLimits() throws {
+        let account = CodexAppServerClient.parseAccount(try jsonObject(nullAccountJSON))
+        let limits = try jsonObject("""
+        {"id":3,"result":{"accountId":"workspace","rateLimits":{"planType":"plus"}}}
+        """)
+        let reading = CodexAccountReading(email: account?.email, planType: account?.planType,
+                                          rateLimits: CodexAppServerClient.parseRateLimits(limits))
+        let usage = CodexAppServerClient.usage(from: reading, now: Date())
+        XCTAssertNil(usage.accountEmail)
+        XCTAssertEqual(reading.accountID, "workspace")
+        XCTAssertEqual(usage.accountID, "workspace")
+    }
+
+    func testSilentAppServerTimesOutPromptly() async throws {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("codex-silent-\(UUID())")
+        try "#!/bin/sh\nexec /bin/sleep 8\n".write(to: script, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: script) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+
+        let start = ContinuousClock.now
+        do {
+            _ = try await CodexAppServerClient.readAccount(codexHome: nil, executable: script, timeout: 0.2)
+            XCTFail("Expected a timeout")
+        } catch {
+            XCTAssertEqual(error as? CodexAppServerError, .timeout)
+        }
+        XCTAssertLessThan(start.duration(to: .now), .seconds(4))
+    }
+
     private let loggedInAccountJSON = """
     {"id":2,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"prolite"},"requiresOpenaiAuth":true}}
     """

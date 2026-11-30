@@ -61,16 +61,14 @@ struct CodexProvider: UsageProvider {
             )
         }
         if let cached {
-            let email = cached.reading.email
             if primary, var logUsage = try? logReader.readUsage(),
                let logAsOf = logUsage.asOf,
                logAsOf > cached.timestamp {
-                logUsage.accountEmail = email
+                logUsage.accountEmail = cached.reading.email
+                logUsage.accountID = cached.reading.accountID
                 return logUsage
             }
-            var usage = CodexAppServerClient.usage(from: cached.reading, now: now)
-            usage.accountEmail = email
-            return usage
+            return CodexAppServerClient.usage(from: cached.reading, now: now)
         }
 
         do {
@@ -79,21 +77,21 @@ struct CodexProvider: UsageProvider {
             await MainActor.run {
                 CodexAccountCache.shared.store(reading, for: providerID, at: now)
             }
-            var usage = CodexAppServerClient.usage(from: reading, now: now)
-            usage.accountEmail = reading.email
-
             if primary, var logUsage = try? logReader.readUsage(),
                let logAsOf = logUsage.asOf,
                logAsOf > now {
                 logUsage.accountEmail = reading.email
+                logUsage.accountID = reading.accountID
                 return logUsage
             }
-            return usage
+            return CodexAppServerClient.usage(from: reading, now: now)
         } catch {
             DebugLog.write("codex app-server \(providerID): failed: \(error)")
             if primary {
                 var usage = try logReader.readUsage()
-                usage.accountEmail = await MainActor.run { CodexAccountCache.shared.lastEmail(for: providerID) }
+                let reading = await CodexAccountCache.shared.lastReading(for: providerID)
+                usage.accountEmail = reading?.email
+                usage.accountID = reading?.accountID
                 return usage
             }
             if case CodexAppServerError.notSignedIn = error {

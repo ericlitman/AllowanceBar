@@ -227,7 +227,7 @@ struct GeminiProvider: AccountConfigurableProvider {
         var worst: [String: (used: Double, reset: Date?)] = [:]
 
         for bucket in response.buckets ?? [] {
-            guard let modelId = bucket.modelId?.lowercased(),
+            guard let modelId = bucket.modelId?.lowercased(), modelId.hasPrefix("gemini-"),
                   let fraction = bucket.remainingFraction else { continue }
             let family: (String, Int)
             if modelId.contains("flash-lite") {
@@ -236,8 +236,10 @@ struct GeminiProvider: AccountConfigurableProvider {
                 family = (L("Flash (24h)"), 1)
             } else if modelId.contains("pro") {
                 family = (L("Pro (24h)"), 0)
+            } else if modelId.hasPrefix("gemini-4-") {
+                family = (L("Gemini 4 (24h)"), 3)
             } else {
-                continue
+                family = (L("Other (24h)"), 4)
             }
             let usedPercent = max(0, min(100, 100 - fraction * 100))
             let reset = bucket.resetTime.flatMap {
@@ -279,7 +281,7 @@ enum GeminiError: LocalizedError {
         switch self {
         case .notSignedIn: return L("Not signed in to Gemini (run 'gemini' to authenticate)")
         case .badResponse: return L("Unexpected response from Google")
-        case .httpStatus(let code): return L("Google returned HTTP \(code))")
+        case .httpStatus(let code): return L("Google returned HTTP \(code)")
         }
     }
 }
