@@ -519,6 +519,7 @@ private struct BalanceRow: View {
                 Spacer()
                 SeverityValueLabel(
                     text: balance.display,
+                    symbolName: isLowBalance ? UsageMeterSeverity.warning.symbolName : nil,
                     tint: isLowBalance ? Color.warningText : nil,
                     plainColor: balance.kind == .spent ? .secondary : .primary,
                     font: .meterValue(size: 13, weight: .semibold)
@@ -579,6 +580,7 @@ private struct WindowMeter: View {
                 Spacer(minLength: 4)
                 SeverityValueLabel(
                     text: window.menuLabel(direction: settings.countDirection, showsPace: false),
+                    symbolName: severity.symbolName,
                     tint: severity.textColor,
                     font: .meterValue(size: 12, weight: .semibold)
                 )

@@ -102,11 +102,11 @@ struct UsageDetailsView: View {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     NanoUsageView(
                         now: context.date,
-                        entries: settings.usageDetailsNanoVertical ? [] : store.nanoEntries,
-                        meterEntries: settings.usageDetailsNanoVertical ? store.nanoMeterEntries : [],
+                        entries: settings.usageDetailsNanoVertical ? [] : store.nanoEntries(at: context.date),
+                        meterEntries: settings.usageDetailsNanoVertical ? store.nanoMeterEntries(at: context.date) : [],
                         vertical: settings.usageDetailsNanoVertical,
                         anchorsLeft: nanoAnchorsLeft,
-                        accessibilityDescription: store.nanoAccessibilityDescription,
+                        accessibilityDescription: store.nanoAccessibilityDescription(at: context.date),
                         settings: settings,
                         isPointerInside: isPointerInside,
                         close: { dismissWindow(id: "usage-details") }
@@ -464,8 +464,6 @@ private struct NanoUsageView: View {
         .controlSize(.small)
     }
 
-    /// Same text as the menu bar title. Warning and critical entries take
-    /// their severity color and symbol; severity is never shown by color alone.
     private var line: some View {
         HStack(spacing: 8) {
             ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
@@ -601,6 +599,7 @@ private struct NanoValue: View {
     var body: some View {
         SeverityValueLabel(
             text: text,
+            symbolName: severity.symbolName,
             tint: severity.textColor,
             plainColor: severity == .stale ? .secondary : .primary,
             font: .system(size: 12, weight: severity.isEmphasized ? .semibold : .regular).monospacedDigit(),
@@ -820,6 +819,7 @@ private struct CompactProviderRow: View {
             Spacer(minLength: 12)
             SeverityValueLabel(
                 text: entry.summary,
+                symbolName: entry.severity.symbolName,
                 tint: entry.severity.textColor,
                 plainColor: entry.severity == .stale ? .secondary : .primary,
                 isStale: entry.severity == .stale
@@ -880,6 +880,7 @@ private struct CompactWindowMeter: View {
             .frame(width: Self.barWidth)
             SeverityValueLabel(
                 text: window.menuLabel(direction: countDirection, showsPace: false),
+                symbolName: severity.symbolName,
                 tint: severity.textColor,
                 font: .meterValue(size: 12)
             )

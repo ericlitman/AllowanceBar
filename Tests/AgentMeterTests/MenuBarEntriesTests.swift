@@ -37,15 +37,23 @@ final class MenuBarEntriesTests: XCTestCase {
 
     func testMenuAndSpokenSummaryIdentifyTheAheadOfPaceWindow() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let state = ProviderState.ready(ProviderUsage(planName: nil, windows: [
-            UsageWindow(label: "Weekly", usedPercent: 80, resetsAt: now.addingTimeInterval(10), duration: 100),
-            UsageWindow(label: "Session", usedPercent: 73, resetsAt: now.addingTimeInterval(80), duration: 100),
-        ], asOf: now))
-        XCTAssertEqual(MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5, now: now), .warning)
+        let normal = UsageWindow(label: "Weekly", usedPercent: 60, resetsAt: now.addingTimeInterval(20), duration: 100)
+        let warning = UsageWindow(label: "Session", usedPercent: 40, resetsAt: now.addingTimeInterval(80), duration: 100)
+        let usage = ProviderUsage(planName: nil, windows: [normal, warning], asOf: now)
+        let state = ProviderState.ready(usage)
+        XCTAssertEqual(usage.menuSummary(direction: .used, now: now), "40%")
+        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, now: now), "60% (40%)")
+        for allWindows in [false, true] {
+            XCTAssertEqual(
+                MenuBarTitleRenderer.severity(for: state, balanceThreshold: 5, allWindows: allWindows, now: now),
+                .warning
+            )
+        }
+        XCTAssertEqual(usage.worstWindow, normal)
         let spoken = MenuBarAccessibilitySummary.providerSegment(
             displayName: "Codex", state: state, countDirection: .used, balanceThreshold: 5, now: now
         )
-        XCTAssertEqual(spoken, "Codex: 80% used; Session, 73% used, high usage")
+        XCTAssertEqual(spoken, "Codex: 40% used, high usage")
     }
 
     func testStaleWinsOverHighPercent() {

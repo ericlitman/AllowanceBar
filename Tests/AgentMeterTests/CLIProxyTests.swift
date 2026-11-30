@@ -1483,9 +1483,9 @@ final class CLIProxyTests: XCTestCase {
         proxy.proxyConfig = { nil }
         let store = UsageStore(settings: settings, providers: [proxy])
 
-        XCTAssertNotEqual(store.menuBarEntries.map(\.text), ["Allowance Bar"])
+        XCTAssertNotEqual(store.menuBarEntries().map(\.text), ["Allowance Bar"])
         settings.setShowsInMenuBar(false, for: proxy.id)
-        XCTAssertEqual(store.menuBarEntries.map(\.text), ["Allowance Bar"], "A row the user took out stays out")
+        XCTAssertEqual(store.menuBarEntries().map(\.text), ["Allowance Bar"], "A row the user took out stays out")
     }
 
     @MainActor

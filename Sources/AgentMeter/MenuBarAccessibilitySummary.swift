@@ -91,17 +91,14 @@ enum MenuBarAccessibilitySummary {
             }
             return text
         }
-        if allWindows, usage.windows.count > 1 {
-            return usage.windows
+        let windows = usage.menuWindows(allWindows: allWindows, now: now)
+        if windows.count > 1 {
+            return windows
                 .map { "\($0.label), \(phrase($0))" }
                 .joined(separator: "; ")
         }
-        if let worst = usage.worstWindow {
-            let severity = worst.severity(now: now)
-            if let alert = usage.windows.first(where: { $0.severity(now: now) > severity }) {
-                return "\(phrase(worst)); \(alert.label), \(phrase(alert))"
-            }
-            return phrase(worst)
+        if let window = windows.first {
+            return phrase(window)
         }
         if let balance = usage.balance {
             var text = balance.accessibilityPhrase

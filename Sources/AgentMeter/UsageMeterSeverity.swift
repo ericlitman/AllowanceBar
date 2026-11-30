@@ -23,6 +23,14 @@ enum UsageMeterSeverity: Comparable {
         case .critical: return L("nearly used up")
         }
     }
+
+    nonisolated var symbolName: String? {
+        switch self {
+        case .normal: return nil
+        case .warning: return "exclamationmark.triangle.fill"
+        case .critical: return "exclamationmark.octagon.fill"
+        }
+    }
 }
 
 import SwiftUI
@@ -107,16 +115,18 @@ extension CountDirection {
 
 struct SeverityValueLabel: View {
     let text: String
+    let symbolName: String?
     let tint: Color?
     var plainColor: Color = .primary
     var font: Font = .meterValue()
     var isStale = false
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     var body: some View {
         HStack(spacing: 3) {
             Text(text).font(font)
-            if isStale {
-                Image(systemName: "clock")
+            if let symbol = isStale ? "clock" : (differentiateWithoutColor ? symbolName : nil) {
+                Image(systemName: symbol)
                     .font(.system(size: 10.5, weight: .semibold))
                     .accessibilityHidden(true)
             }
