@@ -120,6 +120,23 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(UsageMeterSeverity.forUsedPercent(85), .critical)
     }
 
+    @MainActor
+    func testCompactAndNanoBarsShowNoFillOrWarningForDisabledWindows() {
+        for (vertical, direction, expectedPercent) in [
+            (false, CountDirection.used, 95.0),
+            (true, CountDirection.remaining, 5.0),
+        ] {
+            let enabled = UsageWindow(label: "5h", usedPercent: 95, resetsAt: nil)
+            let disabled = UsageWindow(label: "5h", usedPercent: 95, resetsAt: nil, isDisabled: true)
+            let enabledBar = UsageMeterBar(window: enabled, direction: direction, vertical: vertical)
+            let disabledBar = UsageMeterBar(window: disabled, direction: direction, vertical: vertical)
+            XCTAssertEqual(enabledBar.percent, expectedPercent)
+            XCTAssertEqual(enabledBar.severity, .critical)
+            XCTAssertEqual(disabledBar.percent, 0)
+            XCTAssertEqual(disabledBar.severity, .normal)
+        }
+    }
+
     func testUsageMeterSeverityQualifiers() {
         XCTAssertNil(UsageMeterSeverity.normal.qualifier)
         XCTAssertEqual(UsageMeterSeverity.warning.qualifier, "high usage")

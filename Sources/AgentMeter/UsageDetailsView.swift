@@ -165,13 +165,7 @@ struct UsageDetailsView: View {
     private var accountNames: [String: String] {
         var names: [String: String] = [:]
         for group in ProviderGroup.groups(store.visibleProviders) where group.members.count > 1 {
-            let emails = group.members.reduce(into: [String: String]()) { result, provider in
-                if let email = store.state(for: provider.id).usage?.accountEmail
-                    ?? (provider as? CodexProvider)?.accountEmail {
-                    result[provider.id] = email
-                }
-            }
-            for (id, label) in group.accountLabels(emails: emails) {
+            for (id, label) in store.accountLabels(for: group) {
                 // An email names the default account; its first part is
                 // enough to tell rows apart in the small panel.
                 names[id] = label.name.split(separator: "@").first.map(String.init) ?? label.name
@@ -534,8 +528,8 @@ private struct NanoMeterStack: View {
                 HStack(spacing: 3) {
                     ForEach(Array(entry.windows.enumerated()), id: \.offset) { _, window in
                         UsageMeterBar(
-                            percent: direction.displayPercent(window.usedPercent),
-                            severity: UsageMeterSeverity.forUsedPercent(window.usedPercent),
+                            window: window,
+                            direction: direction,
                             paceMarkerPercent: settings.nanoShowsPace
                                 ? direction.paceMarkerPercent(for: window, now: now) : nil,
                             height: 5,
@@ -868,7 +862,7 @@ private struct CompactWindowMeter: View {
     }
 
     private func meter(at now: Date) -> some View {
-        let severity = UsageMeterSeverity.forUsedPercent(window.usedPercent)
+        let severity = UsageMeterSeverity.forWindow(window)
         let countDirection = settings.countDirection
         let pace = settings.showsPace ? window.pace(now: now) : nil
         return HStack(spacing: 8) {
@@ -880,15 +874,15 @@ private struct CompactWindowMeter: View {
                 }
                 .frame(width: labelWidth, alignment: .leading)
             UsageMeterBar(
-                percent: countDirection.displayPercent(window.usedPercent),
-                severity: severity,
+                window: window,
+                direction: countDirection,
                 paceMarkerPercent: settings.showsPace ? countDirection.paceMarkerPercent(for: window, now: now) : nil,
                 height: 5
             )
             .frame(width: Self.barWidth)
             // Severity is never shown by color alone.
             SeverityValueLabel(
-                text: countDirection.percentLabel(window.usedPercent, menuBar: true),
+                text: window.menuLabel(direction: countDirection, showsPace: false, now: now),
                 symbolName: severity.symbolName,
                 tint: severity.textColor,
                 font: .meterValue(size: 12)
@@ -924,7 +918,7 @@ private struct CompactWindowMeter: View {
     /// The limit's short name, e.g. "5h" or "Week"; the account's name has
     /// its own column.
     private var label: some View {
-        Text(window.shortLabel)
+        Text([window.groupName, window.shortLabel].compactMap { $0 }.joined(separator: " · "))
             .font(.system(size: 12, weight: .semibold))
             .lineLimit(1)
             .fixedSize()
@@ -939,6 +933,7 @@ private struct CompactWindowMeter: View {
     }
 
     private func accessibilityValue(severity: UsageMeterSeverity, pace: UsagePace?, now: Date) -> String {
+        guard !window.isDisabled else { return L("Disabled") }
         var value = settings.countDirection.accessibilityPercentPhrase(window.usedPercent)
         if let reset = window.resetDescription(style: .relative, now: now) {
             value = "\(value), \(reset)"

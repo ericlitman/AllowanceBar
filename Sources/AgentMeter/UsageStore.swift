@@ -27,6 +27,7 @@ final class UsageStore: ObservableObject {
     private var refreshRequestObserver: NSObjectProtocol?
     private var accountsObserver: AnyCancellable?
     private var credentialGenerations: [String: Int] = [:]
+    private var credentialInvalidations: [String: Task<Void, Never>] = [:]
     /// Nil when the provider list was injected (tests): the proxy's logins
     /// then never change it.
     private let proxyConfig: (@Sendable () -> CLIProxyConfig?)?
@@ -168,10 +169,10 @@ final class UsageStore: ObservableObject {
 
     /// Providers currently visible per settings (mode + detection). A
     /// CLIProxyAPI login left on Auto is hidden while an account on this Mac
-    /// shows the same email for the same provider.
+    /// shows the same login.
     var visibleProviders: [any UsageProvider] {
         let shown = providers.filter { settings.mode(for: $0.id).isVisible(detected: $0.isDetected) }
-        let local = localAccountEmails(among: shown)
+        let local = shown.compactMap(localAccount(for:))
         let logins = proxyLogins
         return shown.filter { provider in
             guard let proxy = provider as? CLIProxyAccountProvider,
@@ -184,7 +185,7 @@ final class UsageStore: ObservableObject {
     func localDuplicateName(of provider: any UsageProvider) -> String? {
         guard let proxy = provider as? CLIProxyAccountProvider else { return nil }
         let shown = providers.filter { settings.mode(for: $0.id).isVisible(detected: $0.isDetected) }
-        return Self.localDuplicate(of: proxy.login, in: localAccountEmails(among: shown), logins: proxyLogins)
+        return Self.localDuplicate(of: proxy.login, in: shown.compactMap(localAccount(for:)), logins: proxyLogins)
     }
 
     private var proxyLogins: [CLIProxyLoginKey] {
@@ -195,44 +196,53 @@ final class UsageStore: ObservableObject {
     /// proxy row takes over. Short failures don't make rows come and go.
     static let localFailureGrace: TimeInterval = 10 * 60
 
-    /// Email of every shown non-proxy account: from its latest data, or the
-    /// last known one while it loads. An account in error, or stale for
-    /// longer than `localFailureGrace`, has none, so its proxy row takes over.
-    private func localAccountEmails(among shown: [any UsageProvider]) -> [LocalAccount] {
-        let remembered = settings.localAccountEmails
-        let now = Date()
-        return shown.compactMap { provider in
-            guard !(provider is CLIProxyAccountProvider) else { return nil }
-            var usage: ProviderUsage?
-            switch state(for: provider.id) {
-            case .ready(let current): usage = current
-            case .stale(let last, _, let since):
-                usage = now.timeIntervalSince(since) < Self.localFailureGrace ? last : nil
-            case .loading:
-                guard let email = remembered[provider.id], !email.isEmpty else { return nil }
-                return LocalAccount(providerID: provider.id, name: provider.displayName, email: email)
-            case .error: usage = nil
-            }
-            guard let usage, let email = usage.accountEmail, !email.isEmpty else { return nil }
-            return LocalAccount(providerID: provider.id, name: provider.displayName, email: email, planName: usage.planName)
+    private func localAccount(for provider: any UsageProvider) -> LocalAccount? {
+        guard !(provider is CLIProxyAccountProvider) else { return nil }
+        let usage: ProviderUsage
+        switch state(for: provider.id) {
+        case .ready(let current):
+            usage = current
+        case .stale(let last, _, let since) where Date().timeIntervalSince(since) < Self.localFailureGrace:
+            usage = last
+        case .loading:
+            return LocalAccount(providerID: provider.id, name: provider.displayName,
+                                email: settings.localAccountEmails[provider.id],
+                                accountID: settings.localAccountIDs[provider.id])
+        case .error, .stale:
+            return nil
         }
+        return LocalAccount(providerID: provider.id, name: provider.displayName,
+                            email: usage.accountEmail, accountID: usage.accountID, planName: usage.planName)
+    }
+
+    func resolvedAccountEmail(for provider: any UsageProvider) -> String? {
+        if let email = state(for: provider.id).usage?.accountEmail, !email.isEmpty { return email }
+        guard ProviderAccountConfig.baseProviderID(of: provider.id) == "codex" else { return nil }
+        if let local = localAccount(for: provider) {
+            if let email = local.email, !email.isEmpty { return email }
+            if let login = Self.proxyLogin(for: local, among: proxyLogins) { return login.email }
+        }
+        return (provider as? CodexProvider)?.accountEmail
+    }
+
+    func accountLabels(for group: ProviderGroup) -> [String: ProviderGroup.AccountLabel] {
+        let emails = group.members.reduce(into: [String: String]()) { result, provider in
+            result[provider.id] = resolvedAccountEmail(for: provider)
+        }
+        return group.accountLabels(emails: emails)
     }
 
     /// An account on this Mac, as the proxy-row dedupe sees it.
     struct LocalAccount: Sendable {
         let providerID: String
         let name: String
-        let email: String
+        let email: String?
+        var accountID: String?
         /// Unknown while the account loads.
         var planName: String?
     }
 
     /// The local account that shows the same login as `login`, if any.
-    ///
-    /// The email must match. For Codex, one email can have several
-    /// workspaces, so the plans must match too when both are known. When more
-    /// than one proxy login fits a local account, it's unclear which one is
-    /// the same, so none of them is hidden.
     nonisolated static func localDuplicate(
         of login: CLIProxyLoginKey,
         in local: [LocalAccount],
@@ -245,11 +255,40 @@ final class UsageStore: ObservableObject {
 
     /// Whether `login` may be the same account as the local `entry`.
     nonisolated private static func fits(_ login: CLIProxyLoginKey, _ entry: LocalAccount) -> Bool {
-        guard ProviderAccountConfig.baseProviderID(of: entry.providerID) == login.kind.baseProviderID,
-              entry.email.caseInsensitiveCompare(login.email) == .orderedSame else { return false }
+        guard ProviderAccountConfig.baseProviderID(of: entry.providerID) == login.kind.baseProviderID else { return false }
+        let email = entry.email.flatMap { $0.isEmpty ? nil : $0 }
+        let matchesEmail = email?.caseInsensitiveCompare(login.email) == .orderedSame
+        if login.kind == .codex, let id = entry.accountID, !id.isEmpty,
+           let proxyID = login.accountID {
+            guard id.caseInsensitiveCompare(proxyID) == .orderedSame else { return false }
+            if email != nil {
+                guard matchesEmail else { return false }
+            } else {
+                guard !isSharedCodexPlan(login.planType), !isSharedCodexPlan(entry.planName),
+                      isPersonalCodexPlan(login.planType) || isPersonalCodexPlan(entry.planName) else {
+                    return false
+                }
+            }
+        } else if !matchesEmail {
+            return false
+        }
         guard let localPlan = entry.planName,
               let proxyPlan = CodexPlan.displayName(login.planType) else { return true }
         return localPlan.caseInsensitiveCompare(proxyPlan) == .orderedSame
+    }
+
+    nonisolated private static func isPersonalCodexPlan(_ raw: String?) -> Bool {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "free", "plus", "pro", "prolite", "pro lite": return true
+        default: return false
+        }
+    }
+
+    nonisolated private static func isSharedCodexPlan(_ raw: String?) -> Bool {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "team", "business", "enterprise", "edu": return true
+        default: return false
+        }
     }
 
     /// The proxy login a local account shows, when exactly one fits it.
@@ -262,7 +301,7 @@ final class UsageStore: ObservableObject {
     }
 
     /// A row's place in CLIProxyAPI's order of use. Proxy rows use their own
-    /// login; an account on this Mac uses the proxy login with its email, so
+    /// login; an account on this Mac uses its matching proxy login, so
     /// the place shows even while the proxy row hides behind it.
     func proxyPriority(for provider: any UsageProvider) -> ProxyPriority? {
         let accounts = proxyAccounts
@@ -270,7 +309,7 @@ final class UsageStore: ObservableObject {
         if let proxy = provider as? CLIProxyAccountProvider {
             return ProxyPriority.of(proxy.login, in: accounts)
         }
-        guard let local = localAccountEmails(among: [provider]).first,
+        guard let local = localAccount(for: provider),
               let login = Self.proxyLogin(for: local, among: CLIProxyLoginKey.keys(from: accounts)) else {
             return nil
         }
@@ -290,8 +329,19 @@ final class UsageStore: ObservableObject {
     /// Same as `credentialDidChange(for:)` for several providers, with one refresh.
     func credentialsDidChange(for providerIDs: [String]) {
         for providerID in providerIDs {
-            credentialGenerations[providerID, default: 0] += 1
+            let generation = credentialGenerations[providerID, default: 0] + 1
+            credentialGenerations[providerID] = generation
             states[providerID] = .loading
+            if let provider = providers.first(where: { $0.id == providerID }) as? ClaudeAPIProvider {
+                let previous = credentialInvalidations[providerID]
+                credentialInvalidations[providerID] = Task {
+                    await previous?.value
+                    await provider.cache.invalidate(providerID: providerID, generation: generation)
+                    if credentialGenerations[providerID] == generation {
+                        credentialInvalidations[providerID] = nil
+                    }
+                }
+            }
         }
         refresh()
     }
@@ -365,14 +415,27 @@ final class UsageStore: ObservableObject {
 
     private func refreshProvider(_ provider: any UsageProvider, forceRefresh: Bool) async {
         let generation = credentialGenerations[provider.id, default: 0]
+        if let invalidation = credentialInvalidations[provider.id] {
+            await invalidation.value
+            guard credentialGenerations[provider.id, default: 0] == generation else { return }
+        }
         do {
-            let usage = try await provider.fetch(forceRefresh: forceRefresh)
+            let usage: ProviderUsage
+            if let claudeAPI = provider as? ClaudeAPIProvider {
+                usage = try await claudeAPI.fetch(forceRefresh: forceRefresh, credentialGeneration: generation)
+            } else {
+                usage = try await provider.fetch(forceRefresh: forceRefresh)
+            }
             guard credentialGenerations[provider.id, default: 0] == generation,
                   providers.contains(where: { $0.id == provider.id }) else { return }
             states[provider.id] = .ready(usage)
-            if !(provider is CLIProxyAccountProvider), let email = usage.accountEmail,
-               settings.localAccountEmails[provider.id] != email {
-                settings.localAccountEmails[provider.id] = email
+            if !(provider is CLIProxyAccountProvider) {
+                if settings.localAccountEmails[provider.id] != usage.accountEmail {
+                    settings.localAccountEmails[provider.id] = usage.accountEmail
+                }
+                if settings.localAccountIDs[provider.id] != usage.accountID {
+                    settings.localAccountIDs[provider.id] = usage.accountID
+                }
             }
             notificationManager.notifyIfNeeded(
                 provider: provider,

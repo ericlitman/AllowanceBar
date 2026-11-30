@@ -203,6 +203,11 @@ final class SettingsStore: ObservableObject {
         set { defaults.set(newValue, forKey: Keys.localAccountEmails) }
     }
 
+    var localAccountIDs: [String: String] {
+        get { defaults.dictionary(forKey: Keys.localAccountIDs) as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: Keys.localAccountIDs) }
+    }
+
     private let defaults: UserDefaults
     private var modeCache: [String: ProviderMode] = [:]
     private var menuBarCache: [String: Bool] = [:]
@@ -246,6 +251,7 @@ final class SettingsStore: ObservableObject {
         static let subscriptionRenewals = "subscriptionRenewals"
         static let compactMenuBar = "compactMenuBar"
         static let cliProxyLogins = "cliProxyLogins"
+        static let localAccountIDs = "cliProxyLocalAccountIDs"
         static let localAccountEmails = "cliProxyLocalAccountEmails"
         static func mode(_ id: String) -> String { "provider.\(id).mode" }
         static func inMenuBar(_ id: String) -> String { "provider.\(id).inMenuBar" }

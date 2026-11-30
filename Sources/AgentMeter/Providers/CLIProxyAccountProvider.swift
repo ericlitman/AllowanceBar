@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import Foundation
 
@@ -203,6 +204,7 @@ struct CLIProxyAccountProvider: UsageProvider {
         case .codex:
             let data = try await client.codexUsage(account)
             usage = try codexUsage(from: data, fallbackPlan: account.planType, now: now)
+            usage.accountID = account.chatgptAccountID
         case .antigravity:
             async let plan = client.plan(for: account, cache: planCache)
             let data = try await client.antigravityUsage(account)
@@ -228,22 +230,13 @@ struct CLIProxyAccountProvider: UsageProvider {
             throw CLIProxyError.badResponse
         }
         let rateLimit = (json["rate_limit"] ?? json["rateLimit"]) as? [String: Any]
-        let blocked = (rateLimit?["limit_reached"] as? Bool) == true || (rateLimit?["allowed"] as? Bool) == false
-        var windows: [UsageWindow] = []
-        for key in ["primary_window", "secondary_window"] {
-            guard let window = rateLimit?[key] as? [String: Any] else { continue }
-            let used = number(window["used_percent"]) ?? (blocked ? 100 : nil)
-            guard let used else { continue }
-            let seconds = number(window["limit_window_seconds"])
-            let minutes = seconds.map { Int(($0 / 60).rounded()) } ?? 0
-            let resetsAt = unixDate(window["reset_at"])
-                ?? number(window["reset_after_seconds"]).map { now.addingTimeInterval($0) }
-            windows.append(UsageWindow(
-                label: CodexUsageReader.windowLabel(minutes: minutes),
-                usedPercent: max(0, min(100, used)),
-                resetsAt: resetsAt,
-                duration: CodexUsageReader.windowDuration(minutes: minutes)
-            ))
+        var windows = codexWindows(rateLimit, group: nil, now: now)
+        for case let entry as [String: Any] in json["additional_rate_limits"] as? [Any] ?? [] {
+            let name = [entry["limit_name"], entry["metered_feature"]]
+                .compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            guard let name else { continue }
+            windows += codexWindows(entry["rate_limit"] as? [String: Any], group: name, now: now)
         }
 
         var balance: BalanceInfo?
@@ -256,6 +249,33 @@ struct CLIProxyAccountProvider: UsageProvider {
 
         let plan = (json["plan_type"] as? String) ?? fallbackPlan
         return ProviderUsage(planName: CodexPlan.displayName(plan), windows: windows, asOf: now, balance: balance)
+    }
+
+    private static func codexWindows(_ rateLimit: [String: Any]?, group: String?, now: Date) -> [UsageWindow] {
+        guard let rateLimit else { return [] }
+        let blocked = (rateLimit["limit_reached"] as? Bool) == true || (rateLimit["allowed"] as? Bool) == false
+        var windows: [UsageWindow] = []
+        for key in ["primary_window", "secondary_window"] {
+            guard let window = rateLimit[key] as? [String: Any] else { continue }
+            let used = number(window["used_percent"]) ?? (blocked ? 100 : nil)
+            guard let used else { continue }
+            let seconds = number(window["limit_window_seconds"])
+            let minutes = seconds.flatMap { Int(exactly: ($0 / 60).rounded()) } ?? 0
+            let resetsAt = unixDate(window["reset_at"])
+                ?? number(window["reset_after_seconds"]).flatMap { seconds in
+                    guard seconds > 0, seconds <= 10 * 365 * 86_400 else { return nil }
+                    return now.addingTimeInterval(seconds)
+                }
+            windows.append(UsageWindow(
+                label: [group, CodexUsageReader.windowLabel(minutes: minutes)].compactMap { $0 }.joined(separator: " · "),
+                usedPercent: max(0, min(100, used)),
+                resetsAt: resetsAt,
+                duration: CodexUsageReader.windowDuration(minutes: minutes),
+                shortName: group.map { _ in CodexUsageReader.windowLabel(minutes: minutes) },
+                groupName: group
+            ))
+        }
+        return windows
     }
 
     // MARK: - Antigravity
@@ -277,13 +297,14 @@ struct CLIProxyAccountProvider: UsageProvider {
                 (group["displayName"] ?? group["display_name"]) as? String,
                 index: groupIndex
             )
+            let header = groupName.caseInsensitiveCompare("Claude and GPT") == .orderedSame ? L("Claude & GPT") : groupName
             let buckets = (group["buckets"] as? [[String: Any]] ?? [])
                 .compactMap { bucket -> (order: Int, window: UsageWindow)? in
                     guard let remaining = fraction(bucket["remainingFraction"] ?? bucket["remaining_fraction"]) else {
                         return nil
                     }
                     let period = (bucket["window"] as? String)?.lowercased()
-                    let (order, label, duration) = antigravityPeriod(
+                    let (order, label, shortName, duration) = antigravityPeriod(
                         period,
                         name: (bucket["displayName"] ?? bucket["display_name"] ?? bucket["description"]) as? String
                     )
@@ -292,7 +313,11 @@ struct CLIProxyAccountProvider: UsageProvider {
                         label: "\(groupName) · \(label)",
                         usedPercent: max(0, min(100, 100 - remaining * 100)),
                         resetsAt: reset,
-                        duration: duration
+                        duration: duration,
+                        shortName: shortName,
+                        groupName: header,
+                        detail: bucket["description"] as? String,
+                        isDisabled: bucket["disabled"] as? Bool == true
                     ))
                 }
                 .sorted { $0.order < $1.order }
@@ -301,7 +326,6 @@ struct CLIProxyAccountProvider: UsageProvider {
         return ProviderUsage(planName: plan, windows: windows, asOf: now)
     }
 
-    /// "Gemini Models" → "Gemini"; "Claude and GPT models" → "Claude and GPT".
     static func antigravityGroupName(_ raw: String?, index: Int) -> String {
         var name = raw?.trimmingCharacters(in: .whitespaces) ?? ""
         for suffix in [" models", " model"] where name.lowercased().hasSuffix(suffix) {
@@ -312,18 +336,19 @@ struct CLIProxyAccountProvider: UsageProvider {
         return name.isEmpty ? L("Group \(index + 1)") : name
     }
 
-    private static func antigravityPeriod(_ period: String?, name: String?) -> (Int, String, TimeInterval?) {
+    private static func antigravityPeriod(_ period: String?, name: String?) -> (Int, String, String, TimeInterval?) {
         switch period {
         case "5h", "five-hour", "five_hour":
-            return (0, L("5h limit"), 5 * 3600)
+            return (0, L("5h limit"), L("5h"), 5 * 3600)
         case "weekly", "week":
-            return (1, L("Weekly limit"), 7 * 24 * 3600)
+            return (1, L("Weekly limit"), L("Week"), 7 * 24 * 3600)
         default:
             var label = name?.trimmingCharacters(in: .whitespaces) ?? ""
             if label.lowercased().hasSuffix(" remaining") {
                 label = String(label.dropLast(" remaining".count))
             }
-            return (2, label.isEmpty ? (period ?? L("Limit")) : label, nil)
+            let title = label.isEmpty ? (period ?? L("Limit")) : label
+            return (2, title, title, nil)
         }
     }
 
@@ -331,8 +356,10 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     private static func number(_ value: Any?) -> Double? {
         switch value {
-        case let number as NSNumber where !(value is Bool): return number.doubleValue
-        case let string as String: return Double(string.trimmingCharacters(in: .whitespaces))
+        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID(): return number.doubleValue
+        case let string as String:
+            guard let number = Double(string.trimmingCharacters(in: .whitespaces)), number.isFinite else { return nil }
+            return number
         default: return nil
         }
     }

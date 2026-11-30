@@ -52,16 +52,14 @@ struct MuseCodeProvider: AccountConfigurableProvider {
             DebugLog.write("muse serve \(providerID): ok (window: \(reading.window != nil), weekly: \(reading.weekly != nil))")
             await MainActor.run { MuseUsageCache.shared.store(reading, for: providerID, at: now) }
             return MuseServeClient.usage(from: reading, now: now)
-        } catch var error as MuseServeError {
+        } catch let error as MuseServeError {
             DebugLog.write("muse serve \(providerID): failed: \(error)")
-            if configHome != nil {
-                error = error.forExtraAccount
-            }
-            await MainActor.run { MuseUsageCache.shared.storeFailure(error, for: providerID, at: now) }
-            if case .rateLimited = error, let cached {
+            let failure = configHome == nil ? error : error.forExtraAccount
+            await MainActor.run { MuseUsageCache.shared.storeFailure(failure, for: providerID, at: now) }
+            if case .rateLimited = failure, let cached {
                 return MuseServeClient.usage(from: cached.reading, now: now)
             }
-            throw error
+            throw failure
         } catch {
             DebugLog.write("muse serve \(providerID): failed: \(error)")
             throw error

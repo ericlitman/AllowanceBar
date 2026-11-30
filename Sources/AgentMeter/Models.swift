@@ -33,25 +33,34 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
 struct UsageWindow: Equatable {
     let label: String
     let usedPercent: Double
-    let resetsAt: Date?
+    var resetsAt: Date?
     /// Full length of the window (e.g. 5 hours). Needed with `resetsAt` to
     /// know how much of the window has passed, for the pace marker.
     let duration: TimeInterval?
     /// The name for tight layouts when it isn't derived from `label`, e.g.
     /// "Fable" for Claude's "Weekly (Fable)".
     let shortName: String?
+    let groupName: String?
+    let detail: String?
+    let isDisabled: Bool
 
     init(
         label: String,
         usedPercent: Double,
         resetsAt: Date?,
         duration: TimeInterval? = nil,
-        shortName: String? = nil
+        shortName: String? = nil,
+        groupName: String? = nil,
+        detail: String? = nil,
+        isDisabled: Bool = false
     ) {
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
         self.duration = duration
+        self.groupName = groupName
+        self.detail = detail
+        self.isDisabled = isDisabled
         self.shortName = shortName
     }
 
@@ -59,7 +68,7 @@ struct UsageWindow: Equatable {
     /// length or reset is unknown, or `now` falls outside the window (stale
     /// data after a reset, or a reset farther away than one window).
     func elapsedFraction(now: Date = Date()) -> Double? {
-        guard let resetsAt, let duration, duration > 0 else { return nil }
+        guard !isDisabled, let resetsAt, let duration, duration > 0 else { return nil }
         let left = resetsAt.timeIntervalSince(now)
         guard left > 0, left <= duration else { return nil }
         return (duration - left) / duration
@@ -68,6 +77,7 @@ struct UsageWindow: Equatable {
     /// The window's value in the menu bar text, e.g. "38%" or, with
     /// `showsPace`, "38%↗".
     func menuLabel(direction: CountDirection, showsPace: Bool, now: Date = Date()) -> String {
+        guard !isDisabled else { return "—" }
         let percent = direction.percentLabel(usedPercent, menuBar: true)
         guard showsPace, let pace = pace(now: now) else { return percent }
         return percent + pace.arrow
@@ -90,9 +100,12 @@ struct UsageWindow: Equatable {
         guard let resetsAt else { return nil }
         let interval = resetsAt.timeIntervalSince(now)
         guard interval > 0 else { return L("soon") }
-        let days = Int(interval) / 86400
-        let hours = (Int(interval) % 86400) / 3600
-        let minutes = (Int(interval) % 3600) / 60
+        guard let seconds = Int(exactly: interval.rounded(.down)) else {
+            return Self.formattedResetDate(resetsAt, now: now)
+        }
+        let days = seconds / 86400
+        let hours = (seconds % 86400) / 3600
+        let minutes = (seconds % 3600) / 60
         if days > 0 { return L("\(String(days))d \(String(hours))h") }
         if hours > 0 { return L("\(String(hours))h \(String(minutes))m") }
         return L("\(String(minutes))m")
@@ -100,35 +113,33 @@ struct UsageWindow: Equatable {
 
     func resetDescription(style: ResetTimeStyle, now: Date = Date()) -> String? {
         guard let resetsAt else { return nil }
+        let interval = resetsAt.timeIntervalSince(now)
+        guard interval > 0 else { return L("resets soon") }
+        guard let seconds = Int(exactly: interval.rounded(.down)) else {
+            let date = Self.formattedResetDate(resetsAt, now: now)
+            return L("resets \(date)")
+        }
         switch style {
         case .relative:
-            let interval = resetsAt.timeIntervalSince(now)
-            guard interval > 0 else { return L("resets soon") }
-            let days = Int(interval) / 86400
-            let hours = (Int(interval) % 86400) / 3600
-            let minutes = (Int(interval) % 3600) / 60
+            let days = seconds / 86400
+            let hours = (seconds % 86400) / 3600
+            let minutes = (seconds % 3600) / 60
             if days > 0 { return L("resets in \(String(days))d \(String(hours))h") }
             if hours > 0 { return L("resets in \(String(hours))h \(String(minutes))m") }
             return L("resets in \(String(minutes))m")
         case .absolute:
-            let calendar = Calendar.current
-            let includeYear = calendar.component(.year, from: resetsAt)
-                != calendar.component(.year, from: now)
-            var format = Date.FormatStyle().month(.abbreviated).day().hour().minute()
-            if includeYear { format = format.year() }
-            let date = resetsAt.formatted(format)
-            let interval = resetsAt.timeIntervalSince(now)
-            guard interval > 0 else { return L("resets soon") }
+            let date = Self.formattedResetDate(resetsAt, now: now)
             let duration: String
             if interval < 60 {
                 duration = L("less than a minute")
             } else if interval >= 86_400 {
-                var days = Int(interval) / 86_400
-                var hours = Int(((interval - Double(days * 86_400)) / 3_600).rounded())
+                var days = seconds / 86_400
+                let remainder = interval.truncatingRemainder(dividingBy: 86_400)
+                var hours = Int((remainder / 3_600).rounded())
                 if hours == 24 { days += 1; hours = 0 }
                 duration = "\(days) \(L(days == 1 ? "day" : "days")) \(hours) \(L(hours == 1 ? "hour" : "hours"))"
             } else if interval >= 3_600 {
-                var hours = Int(interval) / 3_600
+                var hours = seconds / 3_600
                 var minutes = Int(((interval - Double(hours * 3_600)) / 60).rounded())
                 if minutes == 60 { hours += 1; minutes = 0 }
                 if hours == 24 {
@@ -146,6 +157,14 @@ struct UsageWindow: Equatable {
             }
             return L("resets \(date) (\(duration))")
         }
+    }
+
+    private static func formattedResetDate(_ date: Date, now: Date) -> String {
+        let calendar = Calendar.current
+        let includeYear = calendar.component(.year, from: date) != calendar.component(.year, from: now)
+        var format = Date.FormatStyle().month(.abbreviated).day().hour().minute()
+        if includeYear { format = format.year() }
+        return date.formatted(format)
     }
 }
 
@@ -287,6 +306,7 @@ struct ProviderUsage: Equatable {
     /// The signed-in account's email, when the provider knows it. Used to
     /// show a CLIProxyAPI login only once when it is also on this Mac.
     var accountEmail: String?
+    var accountID: String?
     /// Why an account has no limits to show, in place of "No usage data"
     /// (e.g. a Claude account without a paid plan).
     var note: String?
@@ -297,7 +317,8 @@ struct ProviderUsage: Equatable {
         asOf: Date?,
         balance: BalanceInfo? = nil,
         apiUsage: APIUsageSummary? = nil,
-        accountEmail: String? = nil
+        accountEmail: String? = nil,
+        accountID: String? = nil
     ) {
         self.planName = planName
         self.windows = windows
@@ -305,6 +326,7 @@ struct ProviderUsage: Equatable {
         self.balance = balance
         self.apiUsage = apiUsage
         self.accountEmail = accountEmail
+        self.accountID = accountID
     }
 
     /// The windows the menu bar text names: every one with `allWindows`
@@ -316,7 +338,7 @@ struct ProviderUsage: Equatable {
 
     /// The most constrained window, used for the menu bar summary.
     var worstWindow: UsageWindow? {
-        windows.max(by: { $0.usedPercent < $1.usedPercent })
+        windows.lazy.filter { !$0.isDisabled }.max(by: { $0.usedPercent < $1.usedPercent })
     }
 
     /// Menu bar summary: percent when windows exist, balance otherwise.
@@ -333,8 +355,9 @@ struct ProviderUsage: Equatable {
             window.menuLabel(direction: direction, showsPace: showsPace, now: now)
         }
         let shown = menuWindows(allWindows: allWindows)
-        // A dash: nothing to show, and nothing wrong either (`note`).
-        guard let first = shown.first else { return balance?.shortDisplay ?? note.map { _ in "–" } }
+        guard let first = shown.first else {
+            return windows.isEmpty ? (balance?.shortDisplay ?? note.map { _ in "–" }) : "—"
+        }
         guard shown.count > 1 else { return label(first) }
         let rest = shown.dropFirst().map(label).joined(separator: ", ")
         return "\(label(first)) (\(rest))"

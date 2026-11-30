@@ -9,18 +9,17 @@ struct CodexProvider: UsageProvider {
     let shortCode: String
     let codexHome: URL
 
-    init(accountConfig: ProviderAccountConfig? = nil) {
+    init(accountConfig: ProviderAccountConfig? = nil, codexHome: URL? = nil) {
         self.accountConfig = accountConfig
+        self.codexHome = codexHome ?? accountConfig?.expandedHomeURL() ?? CodexPath.defaultHome
         if let config = accountConfig {
             self.id = config.providerID
             self.displayName = config.displayName(base: "Codex")
             self.shortCode = config.shortCode(base: "Cx")
-            self.codexHome = config.expandedHomeURL() ?? CodexPath.defaultHome
         } else {
             self.id = "codex"
             self.displayName = "Codex"
             self.shortCode = "Cx"
-            self.codexHome = CodexPath.defaultHome
         }
     }
 
@@ -61,16 +60,13 @@ struct CodexProvider: UsageProvider {
             )
         }
         if let cached {
-            let email = cached.reading.email
             if primary, var logUsage = try? logReader.readUsage(),
                let logAsOf = logUsage.asOf,
                logAsOf > cached.timestamp {
-                logUsage.accountEmail = email
+                logUsage.accountEmail = cached.reading.email
                 return logUsage
             }
-            var usage = CodexAppServerClient.usage(from: cached.reading, now: now)
-            usage.accountEmail = email
-            return usage
+            return CodexAppServerClient.usage(from: cached.reading, now: now)
         }
 
         do {
@@ -79,21 +75,18 @@ struct CodexProvider: UsageProvider {
             await MainActor.run {
                 CodexAccountCache.shared.store(reading, for: providerID, at: now)
             }
-            var usage = CodexAppServerClient.usage(from: reading, now: now)
-            usage.accountEmail = reading.email
-
             if primary, var logUsage = try? logReader.readUsage(),
                let logAsOf = logUsage.asOf,
                logAsOf > now {
                 logUsage.accountEmail = reading.email
                 return logUsage
             }
-            return usage
+            return CodexAppServerClient.usage(from: reading, now: now)
         } catch {
             DebugLog.write("codex app-server \(providerID): failed: \(error)")
             if primary {
                 var usage = try logReader.readUsage()
-                usage.accountEmail = await MainActor.run { CodexAccountCache.shared.lastEmail(for: providerID) }
+                usage.accountEmail = await CodexAccountCache.shared.lastEmail(for: providerID)
                 return usage
             }
             if case CodexAppServerError.notSignedIn = error {

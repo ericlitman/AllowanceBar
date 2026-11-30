@@ -128,6 +128,8 @@
 	<string>Choose a folder other than %@</string>
 	<key>Choose regular or clear glass for the window background.</key>
 	<string>Choose regular or clear glass for the window background.</string>
+	<key>Claude &amp; GPT</key>
+	<string>Claude &amp; GPT</string>
 	<key>Claude API reporting access denied (HTTP 403); check key scope and account eligibility</key>
 	<string>Claude API reporting access denied (HTTP 403); check key scope and account eligibility</string>
 	<key>Claude API reporting key rejected (HTTP 401)</key>
@@ -188,6 +190,8 @@
 	<string>Couldn't install the command-line tool: %@</string>
 	<key>Diagnostics copied</key>
 	<string>Diagnostics copied</string>
+	<key>Disabled</key>
+	<string>Disabled</string>
 	<key>Enable agent &amp; CLI access</key>
 	<string>Enable agent &amp; CLI access</string>
 	<key>Enable notifications to change this.</key>
@@ -214,6 +218,8 @@
 	<string>GLM Coding Plan API key</string>
 	<key>GLM Coding Plan key</key>
 	<string>GLM Coding Plan key</string>
+	<key>Gemini 4 (24h)</key>
+	<string>Gemini 4 (24h)</string>
 	<key>Glass</key>
 	<string>Glass</string>
 	<key>Google Play</key>
@@ -312,6 +318,8 @@
 	<string>Organization-wide API spend and tokens require a Claude Console Admin reporting key or an eligible unscoped personal or service key. Workspace-scoped keys and individual accounts cannot access these reports. Prepaid credit balance is unavailable through this API.</string>
 	<key>Other</key>
 	<string>Other</string>
+	<key>Other (24h)</key>
+	<string>Other (24h)</string>
 	<key>Output tokens</key>
 	<string>Output tokens</string>
 	<key>Place %lld of %lld among %@ logins in CLIProxyAPI's order of use (priority %lld). The proxy sends new requests to the highest priority first.</key>
@@ -448,6 +456,8 @@
 	<string>Waiting for browser authorization…</string>
 	<key>Website &amp; source code</key>
 	<string>Website &amp; source code</string>
+	<key>Weekly (Sonnet)</key>
+	<string>Weekly (Sonnet)</string>
 	<key>Window Options</key>
 	<string>Window Options</string>
 	<key>Works for usage monitoring.</key>

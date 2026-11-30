@@ -13,6 +13,11 @@ enum UsageMeterSeverity: Equatable {
         }
     }
 
+    nonisolated static func forWindow(_ window: UsageWindow) -> Self {
+        guard !window.isDisabled else { return .normal }
+        return forUsedPercent(window.usedPercent)
+    }
+
     nonisolated var qualifier: String? {
         switch self {
         case .normal: return nil
@@ -61,11 +66,25 @@ struct UsageMeterBar: View {
     let severity: UsageMeterSeverity
     /// Even-pace position, 0...100 in the same units as `percent`: where the
     /// fill would end with even use across the window. Nil hides the marker.
-    var paceMarkerPercent: Double? = nil
+    let paceMarkerPercent: Double?
     /// The bar's thickness: its height, or its width when vertical.
-    var height: CGFloat = 6
+    let height: CGFloat
     /// Fills from the bottom up, as in the vertical nano panel.
-    var vertical = false
+    let vertical: Bool
+
+    init(
+        window: UsageWindow,
+        direction: CountDirection,
+        paceMarkerPercent: Double? = nil,
+        height: CGFloat = 6,
+        vertical: Bool = false
+    ) {
+        percent = window.isDisabled ? 0 : direction.displayPercent(window.usedPercent)
+        severity = UsageMeterSeverity.forWindow(window)
+        self.paceMarkerPercent = paceMarkerPercent
+        self.height = height
+        self.vertical = vertical
+    }
 
     private func fraction(_ value: Double) -> CGFloat {
         CGFloat(min(1, max(0, value / 100)))

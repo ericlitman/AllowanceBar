@@ -2,6 +2,15 @@ import XCTest
 @testable import AgentMeter
 
 final class DisplaySettingsTests: XCTestCase {
+    func testSingleDisabledWindowUsesDashForMenuSummary() {
+        let usage = ProviderUsage(
+            planName: nil,
+            windows: [UsageWindow(label: "5h", usedPercent: 95, resetsAt: nil, isDisabled: true)],
+            asOf: nil
+        )
+        XCTAssertEqual(usage.menuSummary(direction: .used), "—")
+    }
+
     func testShortRemainingDescriptionDropsPrefix() {
         let now = Date(timeIntervalSince1970: 1_790_000_000)
         func short(_ seconds: TimeInterval) -> String? {
