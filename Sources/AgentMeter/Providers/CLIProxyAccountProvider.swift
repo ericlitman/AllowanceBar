@@ -262,7 +262,10 @@ struct CLIProxyAccountProvider: UsageProvider {
             let seconds = number(window["limit_window_seconds"])
             let minutes = seconds.flatMap { Int(exactly: ($0 / 60).rounded()) } ?? 0
             let resetsAt = unixDate(window["reset_at"])
-                ?? number(window["reset_after_seconds"]).map { now.addingTimeInterval($0) }
+                ?? number(window["reset_after_seconds"]).flatMap { seconds in
+                    guard seconds > 0, seconds <= 10 * 365 * 86_400 else { return nil }
+                    return now.addingTimeInterval(seconds)
+                }
             windows.append(UsageWindow(
                 label: [group, CodexUsageReader.windowLabel(minutes: minutes)].compactMap { $0 }.joined(separator: " · "),
                 usedPercent: max(0, min(100, used)),

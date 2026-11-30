@@ -247,6 +247,23 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(usage.windows.first?.label, "5h limit")
     }
 
+    func testCodexIgnoresOutOfRangeResetDelayAndFormatsHugeAbsoluteReset() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let data = Data("""
+        {"rate_limit":{
+          "primary_window":{"used_percent":12,"reset_after_seconds":1e30},
+          "secondary_window":{"used_percent":40,"reset_at":1e30}
+        }}
+        """.utf8)
+        let usage = try CLIProxyAccountProvider.codexUsage(from: data, fallbackPlan: nil, now: now)
+        XCTAssertEqual(usage.windows.count, 2)
+        XCTAssertNil(usage.windows.first?.resetsAt)
+        let window = try XCTUnwrap(usage.windows.last)
+        let date = try XCTUnwrap(window.shortRemainingDescription(now: now))
+        XCTAssertEqual(window.resetDescription(style: .relative, now: now), "resets \(date)")
+        XCTAssertEqual(window.resetDescription(style: .absolute, now: now), "resets \(date)")
+    }
+
     @MainActor
     func testWorkspaceIDResolvesProxyNameAndPriorityDuringRefreshAndAtNextLaunch() async throws {
         let suite = "CLIProxyTests.\(UUID().uuidString)"
@@ -256,7 +273,15 @@ final class CLIProxyTests: XCTestCase {
         let login = CLIProxyLoginKey(kind: .codex, email: "proxy@example.com", accountID: "workspace")
         var proxy = CLIProxyAccountProvider(login: login)
         proxy.proxyConfig = { nil }
-        let local = LocalAccountStub(id: "codex", email: nil, accountID: "WORKSPACE")
+        let local = CodexProvider(codexHome: directory)
+        settings.setMode(.on, for: local.id)
+        let account = try XCTUnwrap(CodexAppServerClient.parseAccount(["result": ["account": NSNull()]]))
+        let limits = CodexAppServerClient.parseRateLimits([
+            "result": ["accountId": "WORKSPACE", "rateLimits": ["planType": "plus"]],
+        ])
+        let cache = CodexAccountCache.shared
+        cache.store(.init(email: account.email, planType: account.planType, rateLimits: limits), for: local.id)
+        defer { cache.clear(providerID: local.id) }
         let store = UsageStore(settings: settings, providers: [local, proxy])
         let deadline = Date().addingTimeInterval(3)
         while store.state(for: local.id).usage == nil {
@@ -266,6 +291,14 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(store.visibleProviders.map(\.id), [local.id])
         XCTAssertEqual(store.localDuplicateName(of: proxy), "Codex")
         XCTAssertEqual(store.resolvedAccountEmail(for: local), login.email)
+        let group = try XCTUnwrap(ProviderGroup.groups([
+            local,
+            CodexProvider(accountConfig: ProviderAccountConfig(baseProviderID: "codex", label: "Work")),
+        ]).first)
+        XCTAssertEqual(store.accountLabels(for: group)[local.id]?.name, login.email)
+        let snapshot = StatusSnapshotWriter.makeSnapshot(store: store, settings: settings)
+        XCTAssertEqual(snapshot.providers.map(\.id), [local.id])
+        XCTAssertEqual(snapshot.providers.first?.accountEmail, login.email)
         store.proxyAccounts = [
             .init(kind: .codex, authIndex: "a", email: login.email, disabled: false, chatgptAccountID: "workspace", priority: 2),
             .init(kind: .codex, authIndex: "b", email: login.email, disabled: false, chatgptAccountID: "other"),
@@ -278,6 +311,16 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(loading.state(for: local.id), .loading)
         XCTAssertEqual(loading.visibleProviders.map(\.id), [local.id])
         XCTAssertEqual(loading.resolvedAccountEmail(for: local), login.email)
+    }
+
+    func testCodexWorkspaceIDDoesNotDeduplicateDifferentUsers() {
+        let local = [UsageStore.LocalAccount(
+            providerID: "codex", name: "Codex", email: "local@example.com", accountID: "workspace"
+        )]
+        let other = CLIProxyLoginKey(kind: .codex, email: "other@example.com", accountID: "workspace")
+        let matching = CLIProxyLoginKey(kind: .codex, email: "Local@example.com", accountID: "workspace")
+        XCTAssertNil(UsageStore.localDuplicate(of: other, in: local, logins: [other]))
+        XCTAssertEqual(UsageStore.localDuplicate(of: matching, in: local, logins: [other, matching]), "Codex")
     }
 
     private var directory: URL!

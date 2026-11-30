@@ -227,20 +227,59 @@ final class ClaudeAPIProviderTests: XCTestCase {
         XCTAssertEqual(failureCount, 2)
     }
 
-    func testDifferentAPIKeysKeepIndependentCachedReports() async throws {
+    func testChangingClaudeAPIKeyKeepsTheOtherAccountAndDiscardsOldReports() async throws {
         let cache = ClaudeAPIReportCache()
-        for key in ["first", "second"] {
-            _ = try await cache.fetch(key: key, monthStart: start, now: now) {
-                ProviderUsage(planName: key, windows: [], asOf: nil)
+        let providerID = "claude-api"
+        let extraID = "claude-api:extra"
+        for id in [providerID, extraID] {
+            let report = try await cache.fetch(providerID: id, key: "A", monthStart: start, now: now) {
+                ProviderUsage(planName: id, windows: [], asOf: nil)
+            }
+            XCTAssertEqual(report.planName, id)
+        }
+
+        let (started, continuation) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        let stale = Task {
+            try await cache.fetch(providerID: providerID, key: "A", monthStart: start, now: now, forceRefresh: true) {
+                await withCheckedContinuation { _ = continuation.yield($0) }
+                return ProviderUsage(planName: "stale", windows: [], asOf: nil)
             }
         }
-        for key in ["first", "second"] {
-            let usage = try await cache.fetch(key: key, monthStart: start, now: now.addingTimeInterval(299)) {
-                XCTFail("Reloaded a fresh report for \(key)")
-                throw ClaudeAPIError.connectionFailed
-            }
-            XCTAssertEqual(usage.planName, key)
+        var requests = started.makeAsyncIterator()
+        let release = await requests.next()
+        defer { continuation.finish() }
+
+        let replaced = try await cache.fetch(providerID: providerID, key: "B", monthStart: start, now: now) {
+            ProviderUsage(planName: "replacement", windows: [], asOf: nil)
         }
+        XCTAssertEqual(replaced.planName, "replacement")
+        let reloaded = expectation(description: "Reinstalled key starts a new request")
+        let reinstalled = Task {
+            try await cache.fetch(providerID: providerID, key: "A", monthStart: start, now: now) {
+                reloaded.fulfill()
+                return ProviderUsage(planName: "reinstalled", windows: [], asOf: nil)
+            }
+        }
+        await fulfillment(of: [reloaded], timeout: 3)
+        release?.resume()
+
+        let latest = try await reinstalled.value
+        XCTAssertEqual(latest.planName, "reinstalled")
+        do {
+            let report = try await stale.value
+            XCTFail("Abandoned fetch returned \(report.planName ?? "no report")")
+        } catch is CancellationError {}
+        let untouched = try await cache.fetch(providerID: extraID, key: "A", monthStart: start, now: now) {
+            XCTFail("Reloaded the other account's cached report")
+            throw ClaudeAPIError.connectionFailed
+        }
+        XCTAssertEqual(untouched.planName, extraID)
+
+        await cache.invalidate(providerID: providerID)
+        let refreshed = try await cache.fetch(providerID: providerID, key: "A", monthStart: start, now: now) {
+            ProviderUsage(planName: "refreshed", windows: [], asOf: nil)
+        }
+        XCTAssertEqual(refreshed.planName, "refreshed")
     }
 
     func testManualRefreshBypassesFiveMinuteSuccessCache() async throws {

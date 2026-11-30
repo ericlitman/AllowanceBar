@@ -27,6 +27,7 @@ final class UsageStore: ObservableObject {
     private var refreshRequestObserver: NSObjectProtocol?
     private var accountsObserver: AnyCancellable?
     private var credentialGenerations: [String: Int] = [:]
+    private var credentialInvalidations: [String: Task<Void, Never>] = [:]
     /// Nil when the provider list was injected (tests): the proxy's logins
     /// then never change it.
     private let proxyConfig: (@Sendable () -> CLIProxyConfig?)?
@@ -216,11 +217,19 @@ final class UsageStore: ObservableObject {
 
     func resolvedAccountEmail(for provider: any UsageProvider) -> String? {
         if let email = state(for: provider.id).usage?.accountEmail, !email.isEmpty { return email }
+        guard ProviderAccountConfig.baseProviderID(of: provider.id) == "codex" else { return nil }
         if let local = localAccount(for: provider) {
             if let email = local.email, !email.isEmpty { return email }
             if let login = Self.proxyLogin(for: local, among: proxyLogins) { return login.email }
         }
         return (provider as? CodexProvider)?.accountEmail
+    }
+
+    func accountLabels(for group: ProviderGroup) -> [String: ProviderGroup.AccountLabel] {
+        let emails = group.members.reduce(into: [String: String]()) { result, provider in
+            result[provider.id] = resolvedAccountEmail(for: provider)
+        }
+        return group.accountLabels(emails: emails)
     }
 
     /// An account on this Mac, as the proxy-row dedupe sees it.
@@ -247,12 +256,13 @@ final class UsageStore: ObservableObject {
     /// Whether `login` may be the same account as the local `entry`.
     nonisolated private static func fits(_ login: CLIProxyLoginKey, _ entry: LocalAccount) -> Bool {
         guard ProviderAccountConfig.baseProviderID(of: entry.providerID) == login.kind.baseProviderID else { return false }
+        let email = entry.email.flatMap { $0.isEmpty ? nil : $0 }
+        let matchesEmail = email?.caseInsensitiveCompare(login.email) == .orderedSame
         if login.kind == .codex, let id = entry.accountID, !id.isEmpty,
            let proxyID = login.accountID {
-            return id.caseInsensitiveCompare(proxyID) == .orderedSame
+            return (email == nil || matchesEmail) && id.caseInsensitiveCompare(proxyID) == .orderedSame
         }
-        guard let email = entry.email, !email.isEmpty,
-              email.caseInsensitiveCompare(login.email) == .orderedSame else { return false }
+        guard matchesEmail else { return false }
         guard let localPlan = entry.planName,
               let proxyPlan = CodexPlan.displayName(login.planType) else { return true }
         return localPlan.caseInsensitiveCompare(proxyPlan) == .orderedSame
@@ -298,6 +308,17 @@ final class UsageStore: ObservableObject {
         for providerID in providerIDs {
             credentialGenerations[providerID, default: 0] += 1
             states[providerID] = .loading
+            if let provider = providers.first(where: { $0.id == providerID }) as? ClaudeAPIProvider {
+                let previous = credentialInvalidations[providerID]
+                let generation = credentialGenerations[providerID]
+                credentialInvalidations[providerID] = Task {
+                    await previous?.value
+                    await provider.cache.invalidate(providerID: providerID)
+                    if credentialGenerations[providerID] == generation {
+                        credentialInvalidations[providerID] = nil
+                    }
+                }
+            }
         }
         refresh()
     }
@@ -371,6 +392,10 @@ final class UsageStore: ObservableObject {
 
     private func refreshProvider(_ provider: any UsageProvider, forceRefresh: Bool) async {
         let generation = credentialGenerations[provider.id, default: 0]
+        if let invalidation = credentialInvalidations[provider.id] {
+            await invalidation.value
+            guard credentialGenerations[provider.id, default: 0] == generation else { return }
+        }
         do {
             let usage = try await provider.fetch(forceRefresh: forceRefresh)
             guard credentialGenerations[provider.id, default: 0] == generation,

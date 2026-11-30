@@ -1,30 +1,16 @@
 import Foundation
 import Security
 
+/// App-scoped Keychain storage for user-pasted provider API keys.
+///
+/// Items are generic passwords under this app's service name; the Keychain ACL
+/// ties them to Allowance Bar's code signature, so other apps cannot read them
+/// without an explicit user approval prompt. Reading our own items never
+/// prompts, which keeps `isDetected` checks safe.
 enum KeychainStore {
     static let service = "com.ggv.AllowanceBar"
 
-    private static let lock = NSLock()
-    private static var values: [String: String] = [:]
-
-    static func resetCache() {
-        lock.withLock { values.removeAll() }
-    }
-
     static func get(_ account: String) -> String? {
-        cachedValue(account) { read(account) }
-    }
-
-    static func cachedValue(_ account: String, read: () -> String?) -> String? {
-        lock.withLock {
-            if let value = values[account] { return value }
-            let value = read()
-            values[account] = value
-            return value
-        }
-    }
-
-    private static func read(_ account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -42,8 +28,6 @@ enum KeychainStore {
 
     @discardableResult
     static func set(_ value: String, account: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -52,16 +36,14 @@ enum KeychainStore {
         let data = Data(value.utf8)
         let update: [String: Any] = [kSecValueData as String: data]
 
-        var updateStatus = SecItemUpdate(base as CFDictionary, update as CFDictionary)
+        let updateStatus = SecItemUpdate(base as CFDictionary, update as CFDictionary)
         if updateStatus == errSecItemNotFound {
             var add = base
             add[kSecValueData as String] = data
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            updateStatus = SecItemAdd(add as CFDictionary, nil)
+            return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
         }
-        guard updateStatus == errSecSuccess else { return false }
-        values[account] = value
-        return true
+        return updateStatus == errSecSuccess
     }
 
     @discardableResult
@@ -71,9 +53,6 @@ enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        lock.lock()
-        defer { lock.unlock() }
-        values[account] = nil
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }

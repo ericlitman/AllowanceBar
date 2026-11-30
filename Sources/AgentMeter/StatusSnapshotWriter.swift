@@ -113,7 +113,7 @@ enum StatusSnapshotWriter {
             id: id,
             displayName: displayName,
             state: state,
-            windows: usage.windows.map {
+            windows: usage.windows.filter { !$0.isDisabled }.map {
                 WindowStatus(
                     label: $0.label,
                     usedPercent: $0.usedPercent,
@@ -165,41 +165,34 @@ enum StatusSnapshotWriter {
     static func writeIfEnabled(store: UsageStore, settings: SettingsStore) {
         guard settings.agentAccessEnabled else { return }
 
-        let providers = store.visibleProviders.map { provider in
-            let codexMeta = codexSnapshotMetadata(for: provider)
-            let state = store.state(for: provider.id)
-            // CLIProxyAPI rows always know their login's email.
-            let proxyEmail = provider is CLIProxyAccountProvider ? state.usage?.accountEmail : nil
-            return ProviderInput(
-                id: provider.id,
-                displayName: provider.displayName,
-                state: state,
-                accountEmail: codexMeta.accountEmail ?? proxyEmail,
-                planType: codexMeta.planType,
-                renewal: settings.renewal(for: provider.id),
-                proxyPriority: store.proxyPriority(for: provider)
-            )
-        }
-        let snapshot = makeSnapshot(
-            providers: providers,
-            appVersion: appVersion
-        )
-
         do {
-            try write(snapshot)
+            try write(makeSnapshot(store: store, settings: settings))
         } catch {
             // Snapshot failures must never affect the menu bar app.
         }
     }
 
     @MainActor
-    private static func codexSnapshotMetadata(for provider: any UsageProvider) -> (accountEmail: String?, planType: String?) {
-        guard provider.id == "codex" || provider.id.hasPrefix("codex:") else {
-            return (nil, nil)
+    static func makeSnapshot(store: UsageStore, settings: SettingsStore) -> StatusSnapshot {
+        let providers = store.visibleProviders.map { provider in
+            let isCodex = ProviderAccountConfig.baseProviderID(of: provider.id) == "codex"
+            let plan = isCodex ? CodexAccountCache.shared.lastPlanType(for: provider.id) : nil
+            let email = isCodex || provider is CLIProxyAccountProvider
+                ? store.resolvedAccountEmail(for: provider) : nil
+            return ProviderInput(
+                id: provider.id,
+                displayName: provider.displayName,
+                state: store.state(for: provider.id),
+                accountEmail: email,
+                planType: CodexPlan.displayName(plan),
+                renewal: settings.renewal(for: provider.id),
+                proxyPriority: store.proxyPriority(for: provider)
+            )
         }
-        let email = CodexAccountCache.shared.lastEmail(for: provider.id)
-        let rawPlan = CodexAccountCache.shared.lastPlanType(for: provider.id)
-        return (email, CodexPlan.displayName(rawPlan))
+        return makeSnapshot(
+            providers: providers,
+            appVersion: appVersion
+        )
     }
 
     nonisolated static func write(_ snapshot: StatusSnapshot) throws {

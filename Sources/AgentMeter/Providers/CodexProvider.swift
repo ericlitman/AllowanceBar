@@ -9,18 +9,17 @@ struct CodexProvider: UsageProvider {
     let shortCode: String
     let codexHome: URL
 
-    init(accountConfig: ProviderAccountConfig? = nil) {
+    init(accountConfig: ProviderAccountConfig? = nil, codexHome: URL? = nil) {
         self.accountConfig = accountConfig
+        self.codexHome = codexHome ?? accountConfig?.expandedHomeURL() ?? CodexPath.defaultHome
         if let config = accountConfig {
             self.id = config.providerID
             self.displayName = config.displayName(base: "Codex")
             self.shortCode = config.shortCode(base: "Cx")
-            self.codexHome = config.expandedHomeURL() ?? CodexPath.defaultHome
         } else {
             self.id = "codex"
             self.displayName = "Codex"
             self.shortCode = "Cx"
-            self.codexHome = CodexPath.defaultHome
         }
     }
 
@@ -65,7 +64,6 @@ struct CodexProvider: UsageProvider {
                let logAsOf = logUsage.asOf,
                logAsOf > cached.timestamp {
                 logUsage.accountEmail = cached.reading.email
-                logUsage.accountID = cached.reading.accountID
                 return logUsage
             }
             return CodexAppServerClient.usage(from: cached.reading, now: now)
@@ -81,7 +79,6 @@ struct CodexProvider: UsageProvider {
                let logAsOf = logUsage.asOf,
                logAsOf > now {
                 logUsage.accountEmail = reading.email
-                logUsage.accountID = reading.accountID
                 return logUsage
             }
             return CodexAppServerClient.usage(from: reading, now: now)
@@ -89,9 +86,7 @@ struct CodexProvider: UsageProvider {
             DebugLog.write("codex app-server \(providerID): failed: \(error)")
             if primary {
                 var usage = try logReader.readUsage()
-                let reading = await CodexAccountCache.shared.lastReading(for: providerID)
-                usage.accountEmail = reading?.email
-                usage.accountID = reading?.accountID
+                usage.accountEmail = await CodexAccountCache.shared.lastEmail(for: providerID)
                 return usage
             }
             if case CodexAppServerError.notSignedIn = error {

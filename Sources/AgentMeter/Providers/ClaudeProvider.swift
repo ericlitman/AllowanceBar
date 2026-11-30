@@ -453,11 +453,14 @@ struct ClaudeProvider: AccountConfigurableProvider {
         ].compactMap { $0 }
         for limit in response.limits ?? [] {
             guard limit.kind == "weekly_scoped",
-                  let name = limit.modelName?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
-                  let percent = limit.percent else { continue }
-            let scoped = modelWeeklyWindow(model: name, usedPercent: percent, resetsAt: limit.resetsAt)
-            guard !windows.contains(where: { $0.shortName?.caseInsensitiveCompare(name) == .orderedSame }) else { continue }
-            windows.append(scoped)
+                  let name = limit.modelName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { continue }
+            if let index = windows.firstIndex(where: { $0.shortName?.caseInsensitiveCompare(name) == .orderedSame }) {
+                if windows[index].resetsAt == nil {
+                    windows[index].resetsAt = limit.resetsAt
+                }
+            } else if let percent = limit.percent {
+                windows.append(modelWeeklyWindow(model: name, usedPercent: percent, resetsAt: limit.resetsAt))
+            }
         }
 
         return ProviderUsage(planName: plan?.capitalized, windows: windows, asOf: now)

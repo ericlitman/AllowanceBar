@@ -2,6 +2,23 @@ import XCTest
 @testable import AgentMeter
 
 final class StatusSnapshotWriterTests: XCTestCase {
+    func testSnapshotOmitsDisabledWindowsAndKeepsEnabledWindows() {
+        let usage = ProviderUsage(
+            planName: nil,
+            windows: [
+                UsageWindow(label: "Disabled", usedPercent: 98, resetsAt: nil, isDisabled: true),
+                UsageWindow(label: "Enabled", usedPercent: 40, resetsAt: nil),
+            ],
+            asOf: nil
+        )
+        let snapshot = StatusSnapshotWriter.makeSnapshot(
+            providers: [.init(id: "antigravity", displayName: "Antigravity", state: .ready(usage))],
+            appVersion: "test"
+        )
+        XCTAssertEqual(snapshot.providers.first?.windows.map(\.label), ["Enabled"])
+        XCTAssertEqual(snapshot.providers.first?.windows.map(\.usedPercent), [40])
+    }
+
     func testMapsReadyProviderWithWindows() {
         let usage = ProviderUsage(
             planName: "Pro",

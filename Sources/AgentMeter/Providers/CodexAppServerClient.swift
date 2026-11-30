@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct CodexAccountReading: Equatable, Sendable {
     let email: String?
@@ -105,6 +106,7 @@ enum CodexAppServerClient {
 
         let writer = stdinPipe.fileHandleForWriting
         let reader = stdoutPipe.fileHandleForReading
+        let timedOut = OSAllocatedUnfairLock(initialState: false)
 
         return try await withThrowingTaskGroup(of: CodexAccountReading.self) { group in
             group.addTask {
@@ -117,12 +119,20 @@ enum CodexAppServerClient {
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(timeout))
+                timedOut.withLock { $0 = true }
                 if process.isRunning { process.terminate() }
                 throw CodexAppServerError.timeout
             }
 
-            let result = try await group.next()!
-            group.cancelAll()
+            defer { group.cancelAll() }
+            let result: CodexAccountReading
+            do {
+                result = try await group.next()!
+            } catch {
+                if timedOut.withLock({ $0 }) { throw CodexAppServerError.timeout }
+                throw error
+            }
+            if timedOut.withLock({ $0 }) { throw CodexAppServerError.timeout }
             return result
         }
     }

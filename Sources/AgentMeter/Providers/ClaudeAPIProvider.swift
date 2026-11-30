@@ -52,7 +52,7 @@ struct ClaudeAPIProvider: AccountConfigurableProvider {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let queryEnd = calendar.startOfDay(for: now).addingTimeInterval(86_400)
-        return try await cache.fetch(key: key, monthStart: monthStart, now: now, forceRefresh: forceRefresh) {
+        return try await cache.fetch(providerID: id, key: key, monthStart: monthStart, now: now, forceRefresh: forceRefresh) {
             try await Self.load(key: key, start: monthStart, queryEnd: queryEnd, observedAt: now, transport: transport)
         }
     }
@@ -268,8 +268,9 @@ private protocol ClaudeAPIPage: Decodable {
 /// Shared by production instances; injected separately by tests.
 actor ClaudeAPIReportCache {
     private struct Entry {
+        let keyDigest: Data
         let monthStart: Date
-        let generation: Int
+        let generation: UUID
         var cached: ProviderUsage?
         var updatedAt: Date?
         var inFlight: Task<ProviderUsage, Error>?
@@ -277,9 +278,14 @@ actor ClaudeAPIReportCache {
         var failedAt: Date?
     }
 
-    private var entries: [Data: Entry] = [:]
+    private var entries: [String: Entry] = [:]
+
+    func invalidate(providerID: String) {
+        entries.removeValue(forKey: providerID)?.inFlight?.cancel()
+    }
 
     func fetch(
+        providerID: String,
         key: String,
         monthStart: Date,
         now: Date,
@@ -288,13 +294,18 @@ actor ClaudeAPIReportCache {
     ) async throws -> ProviderUsage {
         let keyDigest = Data(SHA256.hash(data: Data(key.utf8)))
         var entry: Entry
-        if let existing = entries[keyDigest], existing.monthStart == monthStart {
+        if let existing = entries[providerID], existing.keyDigest == keyDigest, existing.monthStart == monthStart {
             entry = existing
         } else {
-            entry = Entry(monthStart: monthStart, generation: (entries[keyDigest]?.generation ?? 0) + 1)
+            invalidate(providerID: providerID)
+            entry = Entry(keyDigest: keyDigest, monthStart: monthStart, generation: UUID())
         }
 
-        if let inFlight = entry.inFlight { return try await inFlight.value }
+        if let inFlight = entry.inFlight {
+            let usage = try await inFlight.value
+            guard entries[providerID]?.generation == entry.generation else { throw CancellationError() }
+            return usage
+        }
         if let lastFailure = entry.lastFailure, let failedAt = entry.failedAt,
            now >= failedAt, now.timeIntervalSince(failedAt) < 60 { throw lastFailure }
         if !forceRefresh, let cached = entry.cached, let updatedAt = entry.updatedAt,
@@ -302,20 +313,18 @@ actor ClaudeAPIReportCache {
 
         let task = Task { try await load() }
         entry.inFlight = task
-        entries[keyDigest] = entry
+        entries[providerID] = entry
         do {
             let usage = try await task.value
-            if entries[keyDigest]?.generation == entry.generation {
-                entries[keyDigest] = Entry(monthStart: monthStart, generation: entry.generation,
-                                           cached: usage, updatedAt: now)
-            }
+            guard entries[providerID]?.generation == entry.generation else { throw CancellationError() }
+            entries[providerID] = Entry(keyDigest: keyDigest, monthStart: monthStart, generation: entry.generation,
+                                        cached: usage, updatedAt: now)
             return usage
         } catch {
+            guard entries[providerID]?.generation == entry.generation else { throw CancellationError() }
             let safe = (error as? ClaudeAPIError) ?? .connectionFailed
-            if entries[keyDigest]?.generation == entry.generation {
-                entries[keyDigest] = Entry(monthStart: monthStart, generation: entry.generation,
-                                           lastFailure: safe, failedAt: now)
-            }
+            entries[providerID] = Entry(keyDigest: keyDigest, monthStart: monthStart, generation: entry.generation,
+                                        lastFailure: safe, failedAt: now)
             throw safe
         }
     }

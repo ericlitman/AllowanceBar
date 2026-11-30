@@ -42,6 +42,34 @@ final class CodexReaderTests: XCTestCase {
         XCTAssertEqual(CodexUsageReader.windowLabel(minutes: 43200), "30d limit")
     }
 
+    @MainActor
+    func testNewerRolloutDoesNotInheritCachedWorkspaceID() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("CodexReaderTests-\(UUID())")
+        let day = home.appendingPathComponent("sessions/2026/07/01")
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let provider = CodexProvider(codexHome: home)
+        let cache = CodexAccountCache.shared
+        defer { cache.clear(providerID: provider.id) }
+        let cached = CodexAccountReading(
+            email: "user@example.com", planType: "plus",
+            rateLimits: CodexRateLimits(primary: nil, secondary: nil, limitId: nil, planType: nil,
+                                        credits: nil, accountID: "workspace")
+        )
+        let timestamp = Date()
+        cache.store(cached, for: provider.id, at: timestamp)
+        let initial = try await provider.fetch()
+        XCTAssertEqual(initial.accountID, "workspace")
+
+        let newer = ISO8601DateFormatter().string(from: timestamp.addingTimeInterval(1))
+        let rollout = sampleLine.replacingOccurrences(of: "2026-07-01T20:24:41.123Z", with: newer)
+        try rollout.write(to: day.appendingPathComponent("rollout.jsonl"), atomically: true, encoding: .utf8)
+        let fallback = try await provider.fetch()
+        XCTAssertEqual(fallback.windows.first?.usedPercent, 12.5)
+        XCTAssertEqual(fallback.accountEmail, cached.email)
+        XCTAssertNil(fallback.accountID)
+    }
+
     /// Integration test against the real Codex sessions on this machine.
     /// Skips cleanly on machines without Codex installed.
     func testReadsRealSessionsIfPresent() throws {

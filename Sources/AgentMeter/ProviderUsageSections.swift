@@ -46,7 +46,7 @@ struct ProviderUsageSections: View {
     private func module(for group: ProviderGroup) -> some View {
         ProviderModule(
             group: group,
-            states: Dictionary(uniqueKeysWithValues: group.members.map { ($0.id, store.state(for: $0.id)) }),
+            store: store,
             priorities: group.members.reduce(into: [:]) { result, provider in
                 result[provider.id] = priority(for: provider)
             },
@@ -84,7 +84,7 @@ struct ProviderUsageSections: View {
 /// header; several accounts each add their name and limits.
 struct ProviderModule: View {
     let group: ProviderGroup
-    let states: [String: ProviderState]
+    @ObservedObject var store: UsageStore
     let priorities: [String: ProxyPriority]
     @ObservedObject var settings: SettingsStore
     @Environment(\.openURL) private var openURL
@@ -103,15 +103,13 @@ struct ProviderModule: View {
     // MARK: Single account
 
     private func singleAccount(_ provider: any UsageProvider) -> some View {
-        let state = state(for: provider)
+        let state = store.state(for: provider.id)
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 8) {
                 ProviderBadge(provider: provider, size: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     title(provider.displayName, url: provider.dashboardURL)
-                    if let codex = provider as? CodexProvider,
-                       !codex.isPrimary,
-                       let email = codex.accountEmail {
+                    if provider is CodexProvider, let email = store.resolvedAccountEmail(for: provider) {
                         Text(email)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
@@ -137,9 +135,9 @@ struct ProviderModule: View {
     // MARK: Several accounts
 
     private var severalAccounts: some View {
-        let usages = group.members.map { state(for: $0).usage }
+        let usages = group.members.map { store.state(for: $0.id).usage }
         let sharedPlan = ProviderGroup.sharedPlan(of: usages)
-        let labels = group.accountLabels(emails: emails)
+        let labels = store.accountLabels(for: group)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
                 ProviderBadge(providerID: group.baseID, shortCode: group.baseShortCode, size: 20)
@@ -151,12 +149,13 @@ struct ProviderModule: View {
             }
             ForEach(group.members, id: \.id) { provider in
                 let label = labels[provider.id]
+                let state = store.state(for: provider.id)
                 AccountBlock(
                     provider: provider,
                     name: label?.name ?? provider.displayName,
                     detail: label?.detail,
-                    state: state(for: provider),
-                    plan: sharedPlan == nil ? state(for: provider).usage?.planName : nil,
+                    state: state,
+                    plan: sharedPlan == nil ? state.usage?.planName : nil,
                     priority: priorities[provider.id],
                     settings: settings
                 )
@@ -166,21 +165,7 @@ struct ProviderModule: View {
         .accessibilityLabel(group.baseName)
     }
 
-    /// Each account's signed-in email. Codex remembers its last one, so an
-    /// account keeps its email while it loads or fails.
-    private var emails: [String: String] {
-        group.members.reduce(into: [:]) { result, provider in
-            if let email = state(for: provider).usage?.accountEmail ?? (provider as? CodexProvider)?.accountEmail {
-                result[provider.id] = email
-            }
-        }
-    }
-
     // MARK: Shared
-
-    private func state(for provider: any UsageProvider) -> ProviderState {
-        states[provider.id] ?? .loading
-    }
 
     /// The provider name. With a dashboard it is a plain button rather than a
     /// Link, so it reads as a title instead of an accent-colored link.
@@ -616,8 +601,8 @@ private struct WindowMeter: View {
                 )
             }
             UsageMeterBar(
-                percent: progressValue,
-                severity: severity,
+                window: window,
+                direction: settings.countDirection,
                 paceMarkerPercent: settings.showsPace
                     ? settings.countDirection.paceMarkerPercent(for: window, now: now)
                     : nil
@@ -650,10 +635,6 @@ private struct WindowMeter: View {
             .lineLimit(1)
             .fixedSize()
         }
-    }
-
-    private var progressValue: Double {
-        window.isDisabled ? 0 : settings.countDirection.displayPercent(window.usedPercent)
     }
 
     private var severity: UsageMeterSeverity {
