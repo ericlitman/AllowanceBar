@@ -178,12 +178,14 @@ final class ThresholdTrackerTests: XCTestCase {
         XCTAssertTrue(tracker.crossings(providerID: providerID, usage: usage, threshold: 80).isEmpty)
     }
 
-    func testRearmsWhenBalanceRisesToThreshold() {
+    func testCreditsNeverTriggerOrRearmDollarBalanceAlerts() {
         var tracker = ThresholdTracker(defaults: testDefaults)
         let low = BalanceInfo(remaining: 3, used: nil, currencySymbol: "$")
         let high = BalanceInfo(remaining: 8, used: nil, currencySymbol: "$")
 
+        XCTAssertFalse(tracker.balanceCrossings(providerID: "openrouter", balance: .credits(1), threshold: 5))
         XCTAssertTrue(tracker.balanceCrossings(providerID: "openrouter", balance: low, threshold: 5))
+        XCTAssertFalse(tracker.balanceCrossings(providerID: "openrouter", balance: .credits(8), threshold: 5))
         XCTAssertFalse(tracker.balanceCrossings(providerID: "openrouter", balance: low, threshold: 5))
         XCTAssertFalse(tracker.balanceCrossings(providerID: "openrouter", balance: high, threshold: 5))
         XCTAssertTrue(tracker.balanceCrossings(providerID: "openrouter", balance: low, threshold: 5))

@@ -108,8 +108,9 @@ that provider, or all of them share one priority.
 | Field | Type | Description |
 |-------|------|-------------|
 | `amount` | `Number` | Balance or spend amount |
-| `currency` | `String` | Symbol prefix (e.g. `$`, `¥`) |
+| `currency` | `String` | Currency prefix (e.g. `$`, `¥`). Empty for Codex credits. |
 | `kind` | `String` | `remaining` or `spent` |
+| `unit` | `String?` | `credits` for Codex credits. Omitted for monetary balances. |
 
 ### Example
 
@@ -187,6 +188,7 @@ Within `schemaVersion` 1, changes are **additive only** (new optional fields). B
 | 2.4.0 | No new fields; extra accounts of any provider appear as `<id>:<uuid>` providers |
 | 2.7.0 | No new fields; CLIProxyAPI logins appear as `<id>:proxy-<hash>` providers (including `antigravity:proxy-<hash>`) with `accountEmail` set |
 | 2.8.0 | Added optional `proxyPriority` on `ProviderStatus` |
+| Unreleased | Added optional `unit` on `BalanceStatus` for Codex credits |
 
 ## URL schemes
 

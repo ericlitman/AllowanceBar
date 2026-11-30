@@ -156,8 +156,9 @@ enum StatusSnapshotWriter {
     nonisolated private static func mapBalance(_ balance: BalanceInfo) -> BalanceStatus {
         BalanceStatus(
             amount: balance.remaining,
-            currency: balance.currencySymbol,
-            kind: balance.kind == .remaining ? "remaining" : "spent"
+            currency: balance.isCredits ? "" : balance.currencySymbol,
+            kind: balance.kind == .remaining ? "remaining" : "spent",
+            unit: balance.isCredits ? "credits" : nil
         )
     }
 

@@ -281,6 +281,20 @@ final class UsageStore: ObservableObject {
         states[providerID] ?? .loading
     }
 
+    func displayState(for providerID: String) -> ProviderState {
+        let state = state(for: providerID)
+        guard !settings.showsCodexCredits, var usage = state.usage else { return state }
+        if !settings.showsBalance(for: providerID) { usage.balance = nil }
+        usage.extraUsage = nil
+        if ProviderAccountConfig.baseProviderID(of: providerID) == CLIProxyLoginKind.antigravity.baseProviderID {
+            usage.windows.removeAll { $0.groupName == CLIProxyAccountProvider.antigravityClaudeGPTGroup }
+        }
+        if case .stale(_, let error, let since) = state {
+            return .stale(usage, error: error, since: since)
+        }
+        return .ready(usage)
+    }
+
     /// A replacement key may identify a different organization. Clear the old
     /// report and prevent an in-flight request from restoring it afterwards.
     func credentialDidChange(for providerID: String) {
@@ -465,7 +479,7 @@ final class UsageStore: ObservableObject {
         }
         let now = Date()
         return providers.map { provider in
-            let providerState = state(for: provider.id)
+            let providerState = displayState(for: provider.id)
             let windows = providerState.usage?.menuWindows(allWindows: settings.nanoShowsAllLimits) ?? []
             let value = windows.first.map {
                 $0.menuLabel(direction: settings.countDirection, showsPace: settings.nanoShowsPace, now: now)
@@ -491,7 +505,7 @@ final class UsageStore: ObservableObject {
     var compactEntries: [CompactUsageEntry] {
         let showsPriority = settings.showsProxyPriority
         return visibleProviders.map { provider in
-            let providerState = state(for: provider.id)
+            let providerState = displayState(for: provider.id)
             return CompactUsageEntry(
                 provider: provider,
                 priority: showsPriority ? proxyPriority(for: provider) : nil,
@@ -519,7 +533,7 @@ final class UsageStore: ObservableObject {
 
         let severities = providers.map {
             MenuBarTitleRenderer.severity(
-                for: state(for: $0.id),
+                for: displayState(for: $0.id),
                 balanceThreshold: settings.balanceNotificationThreshold
             )
         }
@@ -555,7 +569,7 @@ final class UsageStore: ObservableObject {
             providers: menuBarSummaryProviders.map {
                 MenuBarAccessibilitySummary.ProviderInput(
                     displayName: $0.displayName,
-                    state: state(for: $0.id),
+                    state: displayState(for: $0.id),
                     priority: includesPriority ? proxyPriority(for: $0) : nil
                 )
             },
@@ -588,7 +602,7 @@ final class UsageStore: ObservableObject {
         showsPace: Bool = false,
         showsPriority: Bool = false
     ) -> MenuBarEntry {
-        let providerState = state(for: provider.id)
+        let providerState = displayState(for: provider.id)
         var text = "\(provider.shortCode) \(providerSummaryText(for: providerState, allWindows: allWindows, showsPace: showsPace))"
         if showsPriority, let priority = proxyPriority(for: provider) {
             text += " \(priority.shortLabel)"
@@ -629,7 +643,7 @@ final class UsageStore: ObservableObject {
         var firstBalance: (provider: any UsageProvider, usage: ProviderUsage)?
 
         for provider in providers {
-            guard let usage = state(for: provider.id).usage else { continue }
+            guard let usage = displayState(for: provider.id).usage else { continue }
             if let worst = usage.worstWindow {
                 if bestPercent == nil || worst.usedPercent > bestPercent!.used {
                     bestPercent = (provider, worst.usedPercent)

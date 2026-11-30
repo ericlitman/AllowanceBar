@@ -251,7 +251,7 @@ struct CLIProxyAccountProvider: UsageProvider {
            (credits["has_credits"] as? Bool) == true,
            (credits["unlimited"] as? Bool) != true,
            let amount = number(credits["balance"]) {
-            balance = BalanceInfo(remaining: amount, used: nil, currencySymbol: "$", kind: .remaining)
+            balance = .credits(amount)
         }
 
         let plan = (json["plan_type"] as? String) ?? fallbackPlan
@@ -259,6 +259,8 @@ struct CLIProxyAccountProvider: UsageProvider {
     }
 
     // MARK: - Antigravity
+
+    static let antigravityClaudeGPTGroup = L("Claude & GPT")
 
     /// Parses `retrieveUserQuotaSummary`: groups of models (e.g. "Gemini
     /// Models"), each with a 5-hour and a weekly bucket.
@@ -277,13 +279,15 @@ struct CLIProxyAccountProvider: UsageProvider {
                 (group["displayName"] ?? group["display_name"]) as? String,
                 index: groupIndex
             )
+            let header = groupName.caseInsensitiveCompare("Claude and GPT") == .orderedSame
+                ? antigravityClaudeGPTGroup : groupName
             let buckets = (group["buckets"] as? [[String: Any]] ?? [])
                 .compactMap { bucket -> (order: Int, window: UsageWindow)? in
                     guard let remaining = fraction(bucket["remainingFraction"] ?? bucket["remaining_fraction"]) else {
                         return nil
                     }
                     let period = (bucket["window"] as? String)?.lowercased()
-                    let (order, label, duration) = antigravityPeriod(
+                    let (order, label, shortName, duration) = antigravityPeriod(
                         period,
                         name: (bucket["displayName"] ?? bucket["display_name"] ?? bucket["description"]) as? String
                     )
@@ -292,7 +296,9 @@ struct CLIProxyAccountProvider: UsageProvider {
                         label: "\(groupName) · \(label)",
                         usedPercent: max(0, min(100, 100 - remaining * 100)),
                         resetsAt: reset,
-                        duration: duration
+                        duration: duration,
+                        shortName: shortName,
+                        groupName: header
                     ))
                 }
                 .sorted { $0.order < $1.order }
@@ -312,18 +318,19 @@ struct CLIProxyAccountProvider: UsageProvider {
         return name.isEmpty ? L("Group \(index + 1)") : name
     }
 
-    private static func antigravityPeriod(_ period: String?, name: String?) -> (Int, String, TimeInterval?) {
+    private static func antigravityPeriod(_ period: String?, name: String?) -> (Int, String, String, TimeInterval?) {
         switch period {
         case "5h", "five-hour", "five_hour":
-            return (0, L("5h limit"), 5 * 3600)
+            return (0, L("5h limit"), L("5h"), 5 * 3600)
         case "weekly", "week":
-            return (1, L("Weekly limit"), 7 * 24 * 3600)
+            return (1, L("Weekly limit"), L("Week"), 7 * 24 * 3600)
         default:
             var label = name?.trimmingCharacters(in: .whitespaces) ?? ""
             if label.lowercased().hasSuffix(" remaining") {
                 label = String(label.dropLast(" remaining".count))
             }
-            return (2, label.isEmpty ? (period ?? L("Limit")) : label, nil)
+            let title = label.isEmpty ? (period ?? L("Limit")) : label
+            return (2, title, title, nil)
         }
     }
 

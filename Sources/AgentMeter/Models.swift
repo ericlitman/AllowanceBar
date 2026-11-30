@@ -40,19 +40,22 @@ struct UsageWindow: Equatable {
     /// The name for tight layouts when it isn't derived from `label`, e.g.
     /// "Fable" for Claude's "Weekly (Fable)".
     let shortName: String?
+    let groupName: String?
 
     init(
         label: String,
         usedPercent: Double,
         resetsAt: Date?,
         duration: TimeInterval? = nil,
-        shortName: String? = nil
+        shortName: String? = nil,
+        groupName: String? = nil
     ) {
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
         self.duration = duration
         self.shortName = shortName
+        self.groupName = groupName
     }
 
     /// Share of the window that has passed, 0...1. Nil when the window's
@@ -216,7 +219,7 @@ struct BalanceInfo: Equatable {
     let remaining: Double
     /// Lifetime or period spend, when the provider reports it.
     let used: Double?
-    /// e.g. "$", "¥", or "VCU " — prefixed to amounts as-is.
+    /// Currency prefix, or "credits" for Codex credit units.
     let currencySymbol: String
     let kind: BalanceKind
 
@@ -232,8 +235,15 @@ struct BalanceInfo: Equatable {
         self.kind = kind
     }
 
+    static func credits(_ amount: Double) -> Self {
+        Self(remaining: amount, used: nil, currencySymbol: "credits")
+    }
+
+    var isCredits: Bool { currencySymbol == "credits" }
+
     var display: String {
-        switch kind {
+        if isCredits { return creditAmount(compact: false) }
+        return switch kind {
         case .remaining:
             L("\(currencySymbol)\(Self.format(remaining)) left")
         case .spent:
@@ -243,7 +253,14 @@ struct BalanceInfo: Equatable {
 
     /// Compact form for the menu bar, e.g. "$12".
     var shortDisplay: String {
-        "\(currencySymbol)\(Self.format(remaining, compact: true))"
+        if isCredits { return creditAmount(compact: true) }
+        return "\(currencySymbol)\(Self.format(remaining, compact: true))"
+    }
+
+    private func creditAmount(compact: Bool) -> String {
+        let amount = compact ? Self.format(remaining, compact: true)
+            : remaining.formatted(.number.precision(.fractionLength(remaining == remaining.rounded() ? 0 : 2)))
+        return remaining == 1 ? L("1 credit") : L("\(amount) credits")
     }
 
     static func format(_ value: Double, compact: Bool = false) -> String {
@@ -274,15 +291,33 @@ struct APIUsageSummary: Equatable, Sendable {
     }
 }
 
+struct ExtraUsageInfo: Equatable, Sendable {
+    let used: Double?
+    let limit: Double?
+    let usedPercent: Double
+    let currencyCode: String
+
+    var spendLabel: String? {
+        func amount(_ value: Double) -> String {
+            value.formatted(.currency(code: currencyCode).precision(.fractionLength(value == value.rounded() ? 0 : 2)))
+        }
+        guard let used else {
+            return limit.map { String(format: L("Cap %@"), amount($0)) }
+        }
+        return [amount(used), limit.map(amount)].compactMap { $0 }.joined(separator: " / ")
+    }
+}
+
 /// Normalized usage snapshot for one provider.
 struct ProviderUsage: Equatable {
     let planName: String?
-    let windows: [UsageWindow]
+    var windows: [UsageWindow]
     /// When the underlying data was produced. For API reports without a source
     /// freshness timestamp, this is the last check; apiUsage.periodEnd is coverage.
     let asOf: Date?
     /// Balance readout for pay-as-you-go providers (may coexist with windows).
     var balance: BalanceInfo?
+    var extraUsage: ExtraUsageInfo?
     var apiUsage: APIUsageSummary?
     /// The signed-in account's email, when the provider knows it. Used to
     /// show a CLIProxyAPI login only once when it is also on this Mac.

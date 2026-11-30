@@ -59,14 +59,14 @@ struct ClaudeProvider: AccountConfigurableProvider {
         if let fromHeaders, fromHeaders.isComplete { return fromHeaders.usage }
         do {
             var usage = try await fetchUsage(forceRefresh: forceRefresh)
-            // The proxy login's email when there is one, as with the proxy's
-            // numbers: they look the memory up with it, and the duplicate
-            // proxy row stays hidden. It may differ from Claude Code's email
-            // (`cliProxyClaudeEmails`).
+            let sourceEmail = usage.accountEmail
             if let email = fromHeaders?.usage.accountEmail { usage.accountEmail = email }
             // A free plan's note isn't an answer from Anthropic: it must not
             // replace the remembered per-model limits.
-            if usage.note == nil { await modelLimits.remember(usage, email: usage.accountEmail) }
+            if usage.note == nil, let email = usage.accountEmail {
+                let matchesSource = sourceEmail?.caseInsensitiveCompare(email) == .orderedSame
+                await modelLimits.remember(usage, email: email, includesExtraUsage: matchesSource)
+            }
             return usage
         } catch {
             // Recent numbers from the proxy beat an error; only their
@@ -376,6 +376,37 @@ struct ClaudeProvider: AccountConfigurableProvider {
         let fiveHour: Window?
         let sevenDay: Window?
         let sevenDayOpus: Window?
+        var extraUsage: ExtraUsage?
+
+        struct ExtraUsage: Decodable {
+            let isEnabled: Bool
+            let monthlyLimit: Double?
+            let usedCredits: Double?
+            let utilization: Double?
+            let currency: String?
+            let userDisabled: Bool?
+            let disabledReason: String?
+
+            enum CodingKeys: String, CodingKey {
+                case isEnabled = "is_enabled"
+                case monthlyLimit = "monthly_limit"
+                case usedCredits = "used_credits"
+                case utilization, currency
+                case userDisabled = "user_disabled"
+                case disabledReason = "disabled_reason"
+            }
+
+            var info: ExtraUsageInfo? {
+                let cap = monthlyLimit.flatMap { $0 > 0 ? $0 / 100 : nil }
+                let hasConfiguredCap = cap != nil && (disabledReason == nil || disabledReason == "out_of_credits")
+                guard isEnabled || (userDisabled != true && hasConfiguredCap) else { return nil }
+                let used = usedCredits.map { $0 / 100 }
+                let calculated = used.flatMap { amount in cap.map { amount / $0 * 100 } }
+                guard let percent = utilization ?? calculated else { return nil }
+                return ExtraUsageInfo(used: used, limit: cap, usedPercent: min(100, max(0, percent)),
+                                      currencyCode: currency ?? "USD")
+            }
+        }
         /// Every limit again in a newer form. Only `weekly_scoped` entries
         /// are new: one per model with its own weekly limit (Fable).
         var limits: [Limit]? = nil
@@ -384,6 +415,7 @@ struct ClaudeProvider: AccountConfigurableProvider {
             case fiveHour = "five_hour"
             case sevenDay = "seven_day"
             case sevenDayOpus = "seven_day_opus"
+            case extraUsage = "extra_usage"
             case limits
         }
 
@@ -458,7 +490,9 @@ struct ClaudeProvider: AccountConfigurableProvider {
             windows.append(scoped)
         }
 
-        return ProviderUsage(planName: plan?.capitalized, windows: windows, asOf: now)
+        var usage = ProviderUsage(planName: plan?.capitalized, windows: windows, asOf: now)
+        usage.extraUsage = response.extraUsage?.info
+        return usage
     }
 
     /// A model's own weekly limit, e.g. "Weekly (Fable)", shown as "Fable"
@@ -497,6 +531,17 @@ struct ClaudeProvider: AccountConfigurableProvider {
             kSecUseAuthenticationContext as String: context,
         ]
         return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+}
+
+extension ClaudeProvider.UsageResponse {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        fiveHour = try values.decodeIfPresent(Window.self, forKey: .fiveHour)
+        sevenDay = try values.decodeIfPresent(Window.self, forKey: .sevenDay)
+        sevenDayOpus = try values.decodeIfPresent(Window.self, forKey: .sevenDayOpus)
+        limits = try values.decodeIfPresent([Limit].self, forKey: .limits)
+        extraUsage = try? values.decode(ExtraUsage.self, forKey: .extraUsage)
     }
 }
 

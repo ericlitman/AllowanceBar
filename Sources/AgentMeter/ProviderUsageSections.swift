@@ -46,7 +46,7 @@ struct ProviderUsageSections: View {
     private func module(for group: ProviderGroup) -> some View {
         ProviderModule(
             group: group,
-            states: Dictionary(uniqueKeysWithValues: group.members.map { ($0.id, store.state(for: $0.id)) }),
+            states: Dictionary(uniqueKeysWithValues: group.members.map { ($0.id, store.displayState(for: $0.id)) }),
             priorities: group.members.reduce(into: [:]) { result, provider in
                 result[provider.id] = priority(for: provider)
             },
@@ -66,10 +66,12 @@ struct ProviderUsageSections: View {
         var heights: [Int] = [0, 0]
         for group in groups {
             let rows = group.members.reduce(1) { total, provider in
-                let usage = store.state(for: provider.id).usage
-                // Two limits per row, or three in one row.
-                let count = usage?.windows.count ?? 1
-                let lines = (count == 3 ? 1 : max(1, (count + 1) / 2)) + (usage?.balance != nil ? 1 : 0)
+                let usage = store.displayState(for: provider.id).usage
+                let meterGroups = MeterGroup.groups(usage?.windows ?? [])
+                let limitLines = meterGroups.reduce(0) { total, group in
+                    total + group.lineCount(groupCount: meterGroups.count)
+                }
+                let lines = max(1, limitLines) + (usage?.balance != nil ? 1 : 0) + (usage?.extraUsage != nil ? 1 : 0)
                 return total + lines + (group.members.count > 1 ? 1 : 0)
             }
             let target = heights[0] <= heights[1] ? 0 : 1
@@ -367,6 +369,29 @@ extension ProviderState {
     }
 }
 
+struct MeterGroup {
+    let name: String?
+    let windows: [UsageWindow]
+
+    static func groups(_ windows: [UsageWindow]) -> [Self] {
+        let grouped = Dictionary(grouping: windows, by: \.groupName)
+        var seen = Set<String?>()
+        return windows.compactMap { window in
+            guard seen.insert(window.groupName).inserted else { return nil }
+            return Self(name: window.groupName, windows: grouped[window.groupName] ?? [])
+        }
+    }
+
+    func header(groupCount: Int) -> String? {
+        groupCount > 1 || name != "Gemini" ? name : nil
+    }
+
+    func lineCount(groupCount: Int) -> Int {
+        let rows = windows.count == 3 ? 1 : (windows.count + 1) / 2
+        return rows + (header(groupCount: groupCount) == nil ? 0 : 1)
+    }
+}
+
 struct UsageMetersView: View {
     let providerName: String
     let usage: ProviderUsage
@@ -379,13 +404,14 @@ struct UsageMetersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if usage.windows.isEmpty && usage.balance == nil && usage.apiUsage == nil {
+            if usage.windows.isEmpty && usage.balance == nil && usage.apiUsage == nil && usage.extraUsage == nil {
                 Text(usage.note ?? L("No usage data"))
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
             }
-            if !usage.windows.isEmpty {
-                limits
+            limits
+            if let extra = usage.extraUsage {
+                ExtraUsageMeter(extra: extra, direction: settings.countDirection)
             }
             if let apiUsage = usage.apiUsage {
                 APIUsageRows(summary: apiUsage)
@@ -402,31 +428,45 @@ struct UsageMetersView: View {
         }
     }
 
-    @ViewBuilder
     private var limits: some View {
-        let meters = ForEach(usage.windows, id: \.label) { window in
+        let groups = MeterGroup.groups(usage.windows)
+        return ForEach(groups, id: \.name) { group in
+            VStack(alignment: .leading, spacing: 2) {
+                if let name = group.header(groupCount: groups.count) {
+                    Text(name)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                limits(group.windows)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func limits(_ windows: [UsageWindow]) -> some View {
+        let meters = ForEach(windows, id: \.label) { window in
             WindowMeter(providerName: providerName, window: window, settings: settings)
         }
-        if usage.windows.count > 1 {
+        if windows.count > 1 {
             // Three limits (Claude's 5h, week and Fable) share one row, with
             // each reset under its bar. Otherwise two limits per row when
             // they fit, and one per row for long model names.
             ViewThatFits(in: .horizontal) {
-                if usage.windows.count == 3 {
+                if windows.count == 3 {
                     Grid(alignment: .leading, horizontalSpacing: 12) {
                         GridRow(alignment: .top) {
-                            ForEach(usage.windows, id: \.label) { window in
+                            ForEach(windows, id: \.label) { window in
                                 WindowMeter(providerName: providerName, window: window, settings: settings, resetBelow: true)
                             }
                         }
                     }
                 }
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-                    ForEach(Array(stride(from: 0, to: usage.windows.count, by: 2)), id: \.self) { start in
+                    ForEach(Array(stride(from: 0, to: windows.count, by: 2)), id: \.self) { start in
                         GridRow(alignment: .top) {
-                            WindowMeter(providerName: providerName, window: usage.windows[start], settings: settings)
-                            if start + 1 < usage.windows.count {
-                                WindowMeter(providerName: providerName, window: usage.windows[start + 1], settings: settings)
+                            WindowMeter(providerName: providerName, window: windows[start], settings: settings)
+                            if start + 1 < windows.count {
+                                WindowMeter(providerName: providerName, window: windows[start + 1], settings: settings)
                             } else {
                                 Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                             }
@@ -502,28 +542,75 @@ private struct APIUsageRows: View {
     }
 }
 
+private struct ExtraUsageMeter: View {
+    let extra: ExtraUsageInfo
+    let direction: CountDirection
+
+    var body: some View {
+        let severity = UsageMeterSeverity.forUsedPercent(extra.usedPercent)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(L("Extra usage"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                if let spend = extra.spendLabel {
+                    Text(spend)
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 4)
+                SeverityValueLabel(
+                    text: direction.percentLabel(extra.usedPercent, menuBar: true),
+                    symbolName: severity.symbolName,
+                    tint: severity.textColor,
+                    font: .meterValue(size: 12, weight: .semibold)
+                )
+            }
+            UsageMeterBar(percent: direction.displayPercent(extra.usedPercent), severity: severity)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("Extra usage"))
+        .accessibilityValue([extra.spendLabel, direction.accessibilityPercentPhrase(extra.usedPercent),
+                             severity.qualifier].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
 private struct BalanceRow: View {
     let providerName: String
     let balance: BalanceInfo
     @ObservedObject var settings: SettingsStore
 
     private var isLowBalance: Bool {
-        balance.kind == .remaining && balance.remaining < settings.balanceNotificationThreshold
+        !balance.isCredits && balance.kind == .remaining && balance.remaining < settings.balanceNotificationThreshold
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
-                Text(balance.kind == .remaining ? L("Balance") : L("Usage"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                Spacer()
-                SeverityValueLabel(
-                    text: balance.display,
-                    symbolName: isLowBalance ? UsageMeterSeverity.warning.symbolName : nil,
-                    tint: isLowBalance ? Color.warningText : nil,
-                    plainColor: balance.kind == .spent ? .secondary : .primary,
-                    font: .meterValue(size: 15)
-                )
+                if balance.isCredits {
+                    Text(L("Extra usage"))
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(balance.display)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
+                    Text(balance.kind == .remaining ? L("Balance") : L("Usage"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    SeverityValueLabel(
+                        text: balance.display,
+                        symbolName: isLowBalance ? UsageMeterSeverity.warning.symbolName : nil,
+                        tint: isLowBalance ? Color.warningText : nil,
+                        plainColor: balance.kind == .spent ? .secondary : .primary,
+                        font: .meterValue(size: 15)
+                    )
+                }
             }
             if balance.kind == .remaining, let used = balance.used {
                 Text(L("\(balance.currencySymbol)\(BalanceInfo.format(used)) used all-time"))
@@ -537,7 +624,8 @@ private struct BalanceRow: View {
     }
 
     private var balanceAccessibilityLabel: String {
-        String(format: L("%@ balance"), providerName)
+        if balance.isCredits { return String(format: L("%@, %@"), providerName, L("Extra usage")) }
+        return String(format: L("%@ balance"), providerName)
     }
 
     private var balanceAccessibilityValue: String {

@@ -19,7 +19,7 @@ enum MenuBarTitleRenderer {
             if let worst = usage.worstWindow {
                 return menuBarSeverity(from: UsageMeterSeverity.forUsedPercent(worst.usedPercent))
             }
-            if let balance = usage.balance, balance.kind == .remaining {
+            if let balance = usage.balance, !balance.isCredits, balance.kind == .remaining {
                 return balance.remaining < balanceThreshold ? .warning : .normal
             }
             return .normal

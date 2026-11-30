@@ -8,7 +8,8 @@ final class StatusSnapshotWriterTests: XCTestCase {
             windows: [
                 UsageWindow(label: "5h", usedPercent: 42, resetsAt: Date(timeIntervalSince1970: 1_700_000_000)),
             ],
-            asOf: Date(timeIntervalSince1970: 1_699_000_000)
+            asOf: Date(timeIntervalSince1970: 1_699_000_000),
+            balance: .credits(27_339.98)
         )
         let status = StatusSnapshotWriter.mapProvider(
             StatusSnapshotWriter.ProviderInput(
@@ -23,6 +24,9 @@ final class StatusSnapshotWriterTests: XCTestCase {
         XCTAssertEqual(status.windows[0].label, "5h")
         XCTAssertEqual(status.windows[0].usedPercent, 42)
         XCTAssertEqual(status.asOf, usage.asOf)
+        XCTAssertEqual(status.balance?.currency, "")
+        XCTAssertEqual(status.balance?.unit, "credits")
+        XCTAssertEqual(status.balance?.formattedAmount, "27339.98 credits")
     }
 
     func testMapsClaudeAPIUsageForReadyAndStaleStatesWithoutInventingCredits() {
@@ -104,6 +108,7 @@ final class StatusSnapshotWriterTests: XCTestCase {
         XCTAssertEqual(status.windows.count, 0)
         XCTAssertEqual(status.balance?.amount, 9.5)
         XCTAssertEqual(status.balance?.currency, "$")
+        XCTAssertNil(status.balance?.unit)
         XCTAssertEqual(status.balance?.kind, "remaining")
     }
 

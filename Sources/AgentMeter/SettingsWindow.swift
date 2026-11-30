@@ -304,7 +304,7 @@ private struct ProvidersSettingsTab: View {
         if group.members.count > 1 {
             return String(format: L("%lld accounts"), group.members.count)
         }
-        guard let provider = group.members.first, let usage = store.state(for: provider.id).usage else { return nil }
+        guard let provider = group.members.first, let usage = store.displayState(for: provider.id).usage else { return nil }
         return usage.planName ?? usage.balance?.shortDisplay
     }
 
@@ -1604,6 +1604,10 @@ private struct DisplaySettingsTab: View {
                 Toggle(L("Show pace in the nano window"), isOn: $settings.nanoShowsPace)
             } footer: {
                 SettingsNote(L("A line on each bar marks even pace: where usage would be if spread evenly until the reset. An arrow shows if you are ahead of pace (↗, may run out early), on pace (→) or under pace (↘, room to spare). The nano window shows only the arrow, after each percent."))
+            }
+
+            SettingsGroup {
+                Toggle(L("Show extra usage"), isOn: $settings.showsCodexCredits)
             }
 
             SettingsGroup {

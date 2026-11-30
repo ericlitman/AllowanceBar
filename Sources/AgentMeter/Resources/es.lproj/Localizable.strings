@@ -16,6 +16,8 @@
 	<string>saldo de %@</string>
 	<key>%@ balance alert</key>
 	<string>Alerta de saldo de %@</string>
+	<key>%@ credits</key>
+	<string>%@ créditos</string>
 	<key>%@ proxy login</key>
 	<string>Sesión del proxy para %@</string>
 	<key>%@ removed</key>
@@ -76,6 +78,8 @@
 	<string>(estimado)</string>
 	<key>1 account found</key>
 	<string>Se encontró 1 cuenta</string>
+	<key>1 credit</key>
+	<string>1 crédito</string>
 	<key>1 day before</key>
 	<string>1 día antes</string>
 	<key>1 minute</key>
@@ -222,6 +226,8 @@
 	<string>Tokens leídos de caché</string>
 	<key>Cancel</key>
 	<string>Cancelar</string>
+	<key>Cap %@</key>
+	<string>Límite %@</string>
 	<key>ChatGPT</key>
 	<string>ChatGPT</string>
 	<key>Check connection</key>
@@ -234,6 +240,8 @@
 	<string>Elige una carpeta distinta de %@</string>
 	<key>Choose regular or clear glass for the window background.</key>
 	<string>Elige cristal normal o transparente para el fondo de la ventana.</string>
+	<key>Claude &amp; GPT</key>
+	<string>Claude y GPT</string>
 	<key>Claude API reporting access denied (HTTP 403); check key scope and account eligibility</key>
 	<string>Acceso a informes de Claude API denegado (HTTP 403); comprueba el alcance de la clave y los requisitos de la cuenta</string>
 	<key>Claude API reporting key rejected (HTTP 401)</key>
@@ -352,6 +360,8 @@
 	<string>Ritmo parejo: %lld%% usado a estas alturas.</string>
 	<key>Exact</key>
 	<string>Exacto</string>
+	<key>Extra usage</key>
+	<string>Uso adicional</string>
 	<key>Failed to parse Venice response: %@</key>
 	<string>No se pudo interpretar la respuesta de Venice: %@</string>
 	<key>Find Accounts</key>
@@ -642,6 +652,8 @@
 	<string>Mostrar todos los límites en la ventana nano</string>
 	<key>Show every provider's limits, reset times and plans.</key>
 	<string>Muestra los límites, los reinicios y los planes de cada proveedor.</string>
+	<key>Show extra usage</key>
+	<string>Mostrar uso adicional</string>
 	<key>Show in menu bar</key>
 	<string>Mostrar en la barra de menús</string>
 	<key>Show on All Desktops</key>

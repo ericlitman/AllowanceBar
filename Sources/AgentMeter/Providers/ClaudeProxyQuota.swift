@@ -136,6 +136,7 @@ actor ClaudeModelLimitMemory {
 
     private struct Entry {
         var windows: [UsageWindow] = []
+        var extraUsage: ExtraUsageInfo?
         /// When the usage endpoint answered with `windows`.
         var answeredAt: Date?
         /// The last usage request, answered or failed.
@@ -146,9 +147,16 @@ actor ClaudeModelLimitMemory {
 
     /// Remembers the per-model limits of a usage answer, also when it has
     /// none, so an account without them needs no further request.
-    func remember(_ usage: ProviderUsage, email: String?, now: Date = Date()) {
+    func remember(
+        _ usage: ProviderUsage,
+        email: String?,
+        includesExtraUsage: Bool = true,
+        now: Date = Date()
+    ) {
         guard let key = Self.key(email) else { return }
-        entries[key] = Entry(windows: usage.windows.filter { $0.shortName != nil }, answeredAt: now, triedAt: now)
+        entries[key] = Entry(windows: usage.windows.filter { $0.shortName != nil },
+                             extraUsage: includesExtraUsage ? usage.extraUsage : entries[key]?.extraUsage,
+                             answeredAt: now, triedAt: now)
     }
 
     /// A usage request that failed waits as long as an answer, so header
@@ -178,7 +186,7 @@ actor ClaudeModelLimitMemory {
         let fableName = entry?.windows.lazy.compactMap(\.shortName)
             .first { $0.lowercased().hasPrefix("fable") } ?? "Fable"
         let oldAnswer = entry?.answeredAt.flatMap { now.timeIntervalSince($0) >= Self.maxAge ? $0 : nil }
-        let usage = quota.usage(
+        var usage = quota.usage(
             plan: plan,
             now: now,
             fableName: fableName,
@@ -186,6 +194,7 @@ actor ClaudeModelLimitMemory {
             rememberedAt: oldAnswer
         )
         guard let entry else { return (usage, false) }
+        usage.extraUsage = entry.extraUsage
         return (usage, now.timeIntervalSince(entry.triedAt) < Self.maxAge)
     }
 

@@ -143,14 +143,9 @@ enum CodexAppServerClient {
         }
 
         var balance: BalanceInfo?
-        if let credits = reading.rateLimits?.credits, credits.hasCredits {
-            let amount = Double(credits.balance) ?? 0
-            balance = BalanceInfo(
-                remaining: amount,
-                used: nil,
-                currencySymbol: "$",
-                kind: .remaining
-            )
+        if let credits = reading.rateLimits?.credits, credits.hasCredits, !credits.unlimited,
+           let amount = Double(credits.balance), amount.isFinite {
+            balance = .credits(amount)
         }
 
         let rawPlan = reading.planType ?? reading.rateLimits?.planType

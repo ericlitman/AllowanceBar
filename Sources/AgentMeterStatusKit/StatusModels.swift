@@ -154,10 +154,18 @@ public struct BalanceStatus: Codable, Equatable, Sendable {
     public var amount: Double
     public var currency: String
     public var kind: String
+    public var unit: String?
 
-    public init(amount: Double, currency: String, kind: String) {
+    public var formattedAmount: String {
+        let value = StatusTable.formatAmount(amount)
+        if unit == "credits" { return amount == 1 ? "1 credit" : "\(value) credits" }
+        return "\(currency)\(value)"
+    }
+
+    public init(amount: Double, currency: String, kind: String, unit: String? = nil) {
         self.amount = amount
         self.currency = currency
         self.kind = kind
+        self.unit = unit
     }
 }

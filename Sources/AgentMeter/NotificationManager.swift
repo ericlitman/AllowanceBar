@@ -66,7 +66,7 @@ struct ThresholdTracker {
         balance: BalanceInfo,
         threshold: Double
     ) -> Bool {
-        guard balance.kind == .remaining else { return false }
+        guard !balance.isCredits, balance.kind == .remaining else { return false }
         let key = "balance.\(providerID)"
         let remaining = balance.remaining
 
@@ -281,7 +281,7 @@ final class NotificationManager {
     private func postBalanceNotification(provider: any UsageProvider, balance: BalanceInfo) {
         let content = UNMutableNotificationContent()
         content.title = L("\(provider.displayName) balance alert")
-        content.body = L("\(balance.currencySymbol)\(BalanceInfo.format(balance.remaining)) remaining")
+        content.body = balance.accessibilityPhrase
         content.sound = .default
 
         let request = UNNotificationRequest(

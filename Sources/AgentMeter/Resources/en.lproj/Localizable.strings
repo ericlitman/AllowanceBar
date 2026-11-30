@@ -4,6 +4,8 @@
 <dict>
 	<key>%@ balance</key>
 	<string>%@ balance</string>
+	<key>%@ credits</key>
+	<string>%@ credits</string>
 	<key>%@ proxy login</key>
 	<string>%@ proxy login</string>
 	<key>%@ removed</key>
@@ -32,6 +34,8 @@
 	<string>(confirmed)</string>
 	<key>(expected)</key>
 	<string>(expected)</string>
+	<key>1 credit</key>
+	<string>1 credit</string>
 	<key>1 day before</key>
 	<string>1 day before</string>
 	<key>3 days before</key>
@@ -118,6 +122,8 @@
 	<string>Cache read tokens</string>
 	<key>Cancel</key>
 	<string>Cancel</string>
+	<key>Cap %@</key>
+	<string>Cap %@</string>
 	<key>ChatGPT</key>
 	<string>ChatGPT</string>
 	<key>Check connection</key>
@@ -128,6 +134,8 @@
 	<string>Choose a folder other than %@</string>
 	<key>Choose regular or clear glass for the window background.</key>
 	<string>Choose regular or clear glass for the window background.</string>
+	<key>Claude &amp; GPT</key>
+	<string>Claude &amp; GPT</string>
 	<key>Claude API reporting access denied (HTTP 403); check key scope and account eligibility</key>
 	<string>Claude API reporting access denied (HTTP 403); check key scope and account eligibility</string>
 	<key>Claude API reporting key rejected (HTTP 401)</key>
@@ -194,6 +202,8 @@
 	<string>Enable notifications to change this.</string>
 	<key>Enter a valid server address. A proxy on another Mac needs https or a Tailscale name ending in .ts.net.</key>
 	<string>Enter a valid server address. A proxy on another Mac needs https or a Tailscale name ending in .ts.net.</string>
+	<key>Extra usage</key>
+	<string>Extra usage</string>
 	<key>Failed to parse Venice response: %@</key>
 	<string>Failed to parse Venice response: %@</string>
 	<key>Finish setting up this Meta account: run muse with the same variables as the login command in Settings</key>
@@ -360,6 +370,8 @@
 	<string>Show CLIProxyAPI priority</string>
 	<key>Show CLIProxyAPI priority in the nano window</key>
 	<string>Show CLIProxyAPI priority in the nano window</string>
+	<key>Show extra usage</key>
+	<string>Show extra usage</string>
 	<key>Show on All Desktops</key>
 	<string>Show on All Desktops</string>
 	<key>Shows each account's place among its provider's logins in CLIProxyAPI's order of use, e.g. “Proxy #1”, from the login priorities. The proxy sends new requests to the highest priority first. It shows when the proxy has more than one login of a provider with different priorities. The nano window shows only “#1”, after each entry.</key>

@@ -8,6 +8,7 @@ final class StatusJSONTests: XCTestCase {
       "generatedAt": "2026-07-28T20:15:00Z",
       "providers": [
         {
+          "balance": {"amount": 27339.98, "currency": "", "kind": "remaining", "unit": "credits"},
           "displayName": "Codex",
           "id": "codex",
           "state": "ready",
@@ -18,6 +19,13 @@ final class StatusJSONTests: XCTestCase {
               "usedPercent": 42
             }
           ]
+        },
+        {
+          "balance": {"amount": 9.5, "currency": "$", "kind": "remaining"},
+          "displayName": "OpenRouter",
+          "id": "openrouter",
+          "state": "ready",
+          "windows": []
         }
       ],
       "schemaVersion": 1
@@ -37,7 +45,8 @@ final class StatusJSONTests: XCTestCase {
                     state: "ready",
                     windows: [
                         WindowStatus(label: "5h", usedPercent: 42, resetsAt: reset)
-                    ]
+                    ],
+                    balance: BalanceStatus(amount: 27_339.98, currency: "", kind: "remaining", unit: "credits")
                 )
             ]
         )
@@ -104,5 +113,12 @@ final class StatusJSONTests: XCTestCase {
         XCTAssertEqual(decoded.providers.first?.id, "codex")
         XCTAssertNil(decoded.providers.first?.apiUsage)
         XCTAssertNil(decoded.providers.first?.proxyPriority, "Snapshots from before 2.8.0 still decode")
+        let credits = try XCTUnwrap(decoded.providers.first?.balance)
+        XCTAssertEqual(credits.currency, "")
+        XCTAssertEqual(credits.unit, "credits")
+        XCTAssertEqual(credits.formattedAmount, "27339.98 credits")
+        let dollars = try XCTUnwrap(decoded.providers.last?.balance)
+        XCTAssertNil(dollars.unit)
+        XCTAssertEqual(dollars.formattedAmount, "$9.50")
     }
 }
