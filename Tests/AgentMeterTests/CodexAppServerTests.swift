@@ -33,7 +33,7 @@ final class CodexAppServerTests: XCTestCase {
     }
 
     func testParseRateLimits() throws {
-        let object = try jsonObject(rateLimitsJSON)
+        let object = Data(rateLimitsJSON.utf8)
         let limits = try XCTUnwrap(CodexAppServerClient.parseRateLimits(object))
         XCTAssertEqual(limits.limitId, "codex")
         XCTAssertEqual(limits.planType, "prolite")
@@ -44,9 +44,18 @@ final class CodexAppServerTests: XCTestCase {
     }
 
     func testAuthenticationRequiredError() throws {
-        let object = try jsonObject(authRequiredJSON)
-        XCTAssertTrue(CodexAppServerClient.isAuthenticationRequiredError(object))
+        let object = Data(authRequiredJSON.utf8)
+        XCTAssertTrue(try JSONDecoder().decode(CodexAppServerClient.ResponseHeader.self, from: object).requiresAuthentication)
         XCTAssertNil(CodexAppServerClient.parseRateLimits(object))
+    }
+
+    func testMalformedErrorMessageStillDecodesResponseIDAndError() throws {
+        let data = Data(#"{"id":3,"error":{"message":{"code":123}}}"#.utf8)
+        let header = try JSONDecoder().decode(CodexAppServerClient.ResponseHeader.self, from: data)
+
+        XCTAssertEqual(header.id, 3)
+        XCTAssertNotNil(header.error)
+        XCTAssertNil(header.error?.message)
     }
 
     func testUsageMapping() {

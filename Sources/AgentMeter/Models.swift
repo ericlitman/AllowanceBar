@@ -88,11 +88,16 @@ struct UsageWindow: Equatable {
     /// for tight layouts such as the compact Usage Details panel.
     func shortRemainingDescription(now: Date = Date()) -> String? {
         guard let resetsAt else { return nil }
-        let interval = resetsAt.timeIntervalSince(now)
+        return Self.shortDuration(until: resetsAt, now: now)
+    }
+
+    static func shortDuration(until date: Date, now: Date) -> String {
+        let interval = date.timeIntervalSince(now)
         guard interval > 0 else { return L("soon") }
-        let days = Int(interval) / 86400
-        let hours = (Int(interval) % 86400) / 3600
-        let minutes = (Int(interval) % 3600) / 60
+        guard let seconds = Int(exactly: interval.rounded(.down)) else { return date.formatted(date: .abbreviated, time: .omitted) }
+        let days = seconds / 86400
+        let hours = (seconds % 86400) / 3600
+        let minutes = (seconds % 3600) / 60
         if days > 0 { return L("\(String(days))d \(String(hours))h") }
         if hours > 0 { return L("\(String(hours))h \(String(minutes))m") }
         return L("\(String(minutes))m")
@@ -274,6 +279,14 @@ struct APIUsageSummary: Equatable, Sendable {
     }
 }
 
+struct SubscriptionRenewalInfo: Equatable, Sendable {
+    var renewsAt: Date?
+    var expiresAt: Date?
+    var cancelsAt: Date?
+    var billingPeriod: String?
+    var isInactive = false
+}
+
 /// Normalized usage snapshot for one provider.
 struct ProviderUsage: Equatable {
     let planName: String?
@@ -283,6 +296,8 @@ struct ProviderUsage: Equatable {
     let asOf: Date?
     /// Balance readout for pay-as-you-go providers (may coexist with windows).
     var balance: BalanceInfo?
+    var subscriptionRenewal: SubscriptionRenewalInfo?
+    var resetCreditExpirations: [Date?] = []
     var apiUsage: APIUsageSummary?
     /// The signed-in account's email, when the provider knows it. Used to
     /// show a CLIProxyAPI login only once when it is also on this Mac.

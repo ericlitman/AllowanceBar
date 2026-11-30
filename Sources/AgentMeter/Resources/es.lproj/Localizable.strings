@@ -192,6 +192,8 @@
 	<string>Alerta de saldo por debajo de</string>
 	<key>Balance works through the limited rate-limits endpoint.</key>
 	<string>El saldo funciona a través del punto de acceso limitado de límites de uso.</string>
+	<key>Banked resets:</key>
+	<string>Restablecimientos acumulados:</string>
 	<key>Based on AgentMeter by Felix Torres (MIT License).</key>
 	<string>Basado en AgentMeter de Felix Torres (licencia MIT).</string>
 	<key>Billed through</key>
@@ -222,6 +224,8 @@
 	<string>Tokens leídos de caché</string>
 	<key>Cancel</key>
 	<string>Cancelar</string>
+	<key>Cancels %@</key>
+	<string>Se cancela el %@</string>
 	<key>ChatGPT</key>
 	<string>ChatGPT</string>
 	<key>Check connection</key>
@@ -352,6 +356,8 @@
 	<string>Ritmo parejo: %lld%% usado a estas alturas.</string>
 	<key>Exact</key>
 	<string>Exacto</string>
+	<key>Expires %@</key>
+	<string>Vence el %@</string>
 	<key>Failed to parse Venice response: %@</key>
 	<string>No se pudo interpretar la respuesta de Venice: %@</string>
 	<key>Find Accounts</key>
@@ -464,6 +470,8 @@
 	<string>Meta no pudo informar el uso de Muse Code en este momento</string>
 	<key>Month to date (UTC)</key>
 	<string>Mes hasta la fecha (UTC)</string>
+	<key>Monthly</key>
+	<string>Mensual</string>
 	<key>More</key>
 	<string>Más</string>
 	<key>Muse Code CLI not found</key>
@@ -488,6 +496,8 @@
 	<string>No hay clave de API de %@ — agrega una en Ajustes</string>
 	<key>No Codex session logs found</key>
 	<string>No se encontraron registros de sesión de Codex</string>
+	<key>No expiry</key>
+	<string>Sin vencimiento</string>
 	<key>No other accounts found.</key>
 	<string>No se encontraron otras cuentas.</string>
 	<key>No providers enabled. Open Settings to turn some on.</key>
@@ -806,6 +816,8 @@
 	<string>Funciona para monitorear el uso.</string>
 	<key>Writes a machine-readable usage snapshot (never credentials) to Application Support for the allowancebar command-line tool and other local agents.</key>
 	<string>Escribe una instantánea de uso legible por máquina (nunca credenciales) en Application Support para la herramienta de línea de comandos allowancebar y otros agentes locales.</string>
+	<key>Yearly</key>
+	<string>Anual</string>
 	<key>Your key is valid, but Z.ai does not publish usage or balance data for pay-as-you-go API keys. Allowance Bar can only show numbers for GLM Coding Plan keys. Your key is fine for calling models — Allowance Bar just has nothing to display.</key>
 	<string>Tu clave es válida, pero Z.ai no publica datos de uso ni de saldo para claves API de pago por uso. Allowance Bar solo puede mostrar números para claves de planes GLM Coding. Tu clave sirve para llamar modelos — Allowance Bar simplemente no tiene nada que mostrar.</string>
 	<key>Z.ai API returned code %lld</key>
@@ -832,6 +844,10 @@
 	<string>días</string>
 	<key>error</key>
 	<string>error</string>
+	<key>expiring soon</key>
+	<string>vence pronto</string>
+	<key>expiring very soon</key>
+	<string>vence muy pronto</string>
 	<key>high usage</key>
 	<string>uso elevado</string>
 	<key>hour</key>

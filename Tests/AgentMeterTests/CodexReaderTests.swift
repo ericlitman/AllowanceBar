@@ -42,6 +42,35 @@ final class CodexReaderTests: XCTestCase {
         XCTAssertEqual(CodexUsageReader.windowLabel(minutes: 43200), "30d limit")
     }
 
+    @MainActor
+    func testNewerRolloutDropsFreshCachedCreditsButKeepsTheAccountEmail() async throws {
+        let sessions = FileManager.default.temporaryDirectory.appendingPathComponent("CodexReaderTests-\(UUID())")
+        let day = sessions.appendingPathComponent("2026/07/01")
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sessions) }
+        let now = Date()
+        let timestamp = ISO8601DateFormatter().string(from: now)
+        let rollout = sampleLine.replacingOccurrences(of: "2026-07-01T20:24:41.123Z", with: timestamp)
+        try Data(rollout.utf8).write(to: day.appendingPathComponent("rollout-test.jsonl"))
+        let provider = CodexProvider()
+        let cache = CodexAccountCache()
+        let cached = CodexAccountReading(
+            email: "codex@example.com", planType: "pro",
+            rateLimits: .init(primary: nil, secondary: nil, limitId: nil, planType: "pro", credits: nil,
+                              resetCreditExpirations: [nil, now.addingTimeInterval(3600)])
+        )
+        cache.store(cached, for: provider.id, at: now.addingTimeInterval(-5))
+
+        let usage = try await provider.fetch(sessionsRoot: sessions, cache: cache) { _ in
+            XCTFail("The app-server cache is still fresh")
+            throw CodexAppServerError.timeout
+        }
+
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [12.5, 5])
+        XCTAssertEqual(usage.accountEmail, cached.email)
+        XCTAssertTrue(usage.resetCreditExpirations.isEmpty)
+    }
+
     /// Integration test against the real Codex sessions on this machine.
     /// Skips cleanly on machines without Codex installed.
     func testReadsRealSessionsIfPresent() throws {

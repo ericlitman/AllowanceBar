@@ -155,38 +155,46 @@ struct RenewalTracker {
     mutating func pendingNotification(
         providerID: String,
         renewal: SubscriptionRenewal,
+        automatic: SubscriptionRenewalInfo?,
         now: Date = Date(),
         calendar: Calendar = .current
-    ) -> Date? {
-        let nextRenewalDate = renewal.nextRenewal(after: now, calendar: calendar)
-        guard let reminderDate = renewal.reminderDate(for: nextRenewalDate, calendar: calendar) else {
+    ) -> SubscriptionRenewalInfo.ResolvedRenewal? {
+        guard let nextRenewal = SubscriptionRenewalInfo.effectiveRenewal(
+            auto: automatic, manual: renewal, now: now, calendar: calendar
+        ), let reminderDate = renewal.reminderDate(for: nextRenewal.date, calendar: calendar) else {
             return nil
         }
         guard now >= reminderDate else { return nil }
 
         if let notifiedFor = lastRenewalNotified[providerID],
-           calendar.isDate(notifiedFor, inSameDayAs: nextRenewalDate) {
+           calendar.isDate(notifiedFor, inSameDayAs: nextRenewal.date) {
             return nil
         }
 
-        lastRenewalNotified[providerID] = nextRenewalDate
+        lastRenewalNotified[providerID] = nextRenewal.date
         let raw = lastRenewalNotified.mapValues { $0.timeIntervalSince1970 }
         defaults.set(raw, forKey: Self.stateKey)
-        return nextRenewalDate
+        return nextRenewal
     }
 }
 
 @MainActor
 final class NotificationManager {
     private var tracker = ThresholdTracker()
-    private var renewalTracker = RenewalTracker()
+    private var renewalTracker: RenewalTracker
     private var paceTracker = PaceTracker()
     private var authorizationRequested = false
+
+    init(renewalDefaults: UserDefaults = .standard) {
+        renewalTracker = RenewalTracker(defaults: renewalDefaults)
+    }
 
     func notifyIfNeeded(
         provider: any UsageProvider,
         usage: ProviderUsage,
-        settings: SettingsStore
+        settings: SettingsStore,
+        automaticRenewal: SubscriptionRenewalInfo?,
+        deferManualRenewal: Bool
     ) {
         if settings.paceNotificationsEnabled {
             for window in paceTracker.alerts(providerID: provider.id, usage: usage) {
@@ -214,16 +222,26 @@ final class NotificationManager {
             postBalanceNotification(provider: provider, balance: balance)
         }
 
-        if let renewal = settings.renewal(for: provider.id),
-           let renewalDate = renewalTracker.pendingNotification(
-               providerID: provider.id,
-               renewal: renewal
-           ) {
-            postRenewalNotification(
-                provider: provider,
-                renewal: renewal,
-                renewalDate: renewalDate
+        if !deferManualRenewal {
+            notifyRenewalIfNeeded(
+                provider: provider, settings: settings, automaticRenewal: automaticRenewal ?? usage.subscriptionRenewal
             )
+        }
+    }
+
+    func notifyRenewalIfNeeded(
+        provider: any UsageProvider,
+        settings: SettingsStore,
+        automaticRenewal: SubscriptionRenewalInfo?
+    ) {
+        if settings.notificationsEnabled,
+           let renewal = settings.renewal(for: provider.id),
+           let nextRenewal = renewalTracker.pendingNotification(
+               providerID: provider.id,
+               renewal: renewal,
+               automatic: automaticRenewal
+           ) {
+            UNUserNotificationCenter.current().add(Self.renewalNotification(provider: provider, renewal: nextRenewal))
         }
     }
 
@@ -292,11 +310,11 @@ final class NotificationManager {
         UNUserNotificationCenter.current().add(request)
     }
 
-    private func postRenewalNotification(
+    static func renewalNotification(
         provider: any UsageProvider,
-        renewal: SubscriptionRenewal,
-        renewalDate: Date
-    ) {
+        renewal: SubscriptionRenewalInfo.ResolvedRenewal
+    ) -> UNNotificationRequest {
+        let renewalDate = renewal.date
         let content = UNMutableNotificationContent()
         content.title = L("Subscription renews soon")
         let formattedDate = renewalDate.formatted(date: .abbreviated, time: .omitted)
@@ -308,11 +326,10 @@ final class NotificationManager {
         )
         content.sound = .default
 
-        let request = UNNotificationRequest(
+        return UNNotificationRequest(
             identifier: "\(provider.id)-renewal-\(renewalDate.timeIntervalSince1970)",
             content: content,
             trigger: nil
         )
-        UNUserNotificationCenter.current().add(request)
     }
 }

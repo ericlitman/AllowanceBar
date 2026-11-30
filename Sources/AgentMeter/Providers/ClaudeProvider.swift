@@ -32,11 +32,26 @@ struct ClaudeProvider: AccountConfigurableProvider {
     /// Per-model limits (Fable) that the proxy's headers may lack.
     var modelLimits: ClaudeModelLimitMemory = .shared
 
-    static let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
+    static let plainUsageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
+    static let usageURL = plainUsageURL.appending(queryItems: [URLQueryItem(name: "cedar_ember", value: "1")])
+    static let detectedCLIVersion: String = {
+        let deadline = Date().addingTimeInterval(2)
+        let executable = CommandLocator.resolve("claude", before: deadline)
+        let output = executable.flatMap { CommandLocator.commandOutput($0, arguments: ["--version"], before: deadline) }
+        return cliVersion(from: output)
+    }()
+    static let usageUserAgent = "claude-cli/\(detectedCLIVersion) (external, cli)"
     /// The account profile Claude Code reads; it names the login's plan.
     static let profileURL = URL(string: "https://api.anthropic.com/api/oauth/profile")!
     static let betaHeader = "oauth-2025-04-20"
-    static let userAgent = "claude-code/2.1.0"
+    static let userAgent = "claude-code/\(detectedCLIVersion)"
+
+    static func cliVersion(from output: String?) -> String {
+        let text = output?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let pattern = #"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?=\s|$)"#
+        guard let range = text.range(of: pattern, options: .regularExpression) else { return "2.1.332" }
+        return String(text[range])
+    }
 
     var isDetected: Bool {
         FileManager.default.fileExists(atPath: credentialsPath)
@@ -327,6 +342,12 @@ struct ClaudeProvider: AccountConfigurableProvider {
         )
     }
 
+    static func retryPlainUsage(status: Int, body: Data) -> Bool {
+        guard status == 400 || status == 403 else { return false }
+        let message = String(decoding: body, as: UTF8.self)
+        return !message.contains("permission_error") && !message.contains("user:profile")
+    }
+
     // MARK: - Networking
 
     /// Usage for one login. After a 429, `rateLimits` keeps `key` from
@@ -338,15 +359,22 @@ struct ClaudeProvider: AccountConfigurableProvider {
         key: String
     ) async throws -> UsageResponse {
         try await rateLimits.check(key)
-        var request = URLRequest(url: usageURL)
-        request.timeoutInterval = 20
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(betaHeader, forHTTPHeaderField: "anthropic-beta")
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ClaudeError.badResponse }
+        func send(_ url: URL, agent: String) async throws -> (Data, HTTPURLResponse) {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 20
+            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue(betaHeader, forHTTPHeaderField: "anthropic-beta")
+            request.setValue(agent, forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw ClaudeError.badResponse }
+            return (data, http)
+        }
+        var (data, http) = try await send(usageURL, agent: usageUserAgent)
+        if retryPlainUsage(status: http.statusCode, body: data) {
+            try await rateLimits.check(key)
+            (data, http) = try await send(plainUsageURL, agent: userAgent)
+        }
         if http.statusCode == 401 { throw ClaudeError.notSignedIn }
         if http.statusCode == 403, ClaudeRateLimitGate.isRefusal(data) {
             throw await rateLimits.unavailable(key)
@@ -376,6 +404,46 @@ struct ClaudeProvider: AccountConfigurableProvider {
         let fiveHour: Window?
         let sevenDay: Window?
         let sevenDayOpus: Window?
+        var cedarEmber: CedarEmber?
+
+        struct CedarEmber: Decodable {
+            private struct Grant: Decodable {
+                let resets_left: Int
+                let starts_at: String?
+                let ends_at: String?
+                let paused: Bool?
+            }
+            private enum Keys: CodingKey { case eligible, grants }
+            private var grants: [Grant] = []
+
+            init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: Keys.self)
+                guard try values.decode(Bool.self, forKey: .eligible),
+                      var list = try? values.nestedUnkeyedContainer(forKey: .grants) else { return }
+                while !list.isAtEnd && list.currentIndex < 200 {
+                    let element = try list.superDecoder()
+                    if let grant = try? Grant(from: element) { grants.append(grant) }
+                }
+            }
+
+            func expirations(now: Date) -> [Date?] {
+                var dates: [Date?] = []
+                for grant in grants where grant.paused != true && grant.resets_left > 0 {
+                    if let raw = grant.starts_at {
+                        guard let start = ClaudeProxyQuota.date(fromISO8601: raw), start <= now else { continue }
+                    }
+                    var expiry: Date?
+                    if let raw = grant.ends_at {
+                        guard let end = ClaudeProxyQuota.date(fromISO8601: raw), end > now else { continue }
+                        expiry = end
+                    }
+                    dates += Array(repeating: expiry, count: min(grant.resets_left, 50 - dates.count))
+                    if dates.count == 50 { break }
+                }
+                return dates
+            }
+        }
+
         /// Every limit again in a newer form. Only `weekly_scoped` entries
         /// are new: one per model with its own weekly limit (Fable).
         var limits: [Limit]? = nil
@@ -384,6 +452,8 @@ struct ClaudeProvider: AccountConfigurableProvider {
             case fiveHour = "five_hour"
             case sevenDay = "seven_day"
             case sevenDayOpus = "seven_day_opus"
+            case cedarEmber = "cedar_ember"
+            case resetCredits = "reset_credits"
             case limits
         }
 
@@ -458,7 +528,9 @@ struct ClaudeProvider: AccountConfigurableProvider {
             windows.append(scoped)
         }
 
-        return ProviderUsage(planName: plan?.capitalized, windows: windows, asOf: now)
+        var usage = ProviderUsage(planName: plan?.capitalized, windows: windows, asOf: now)
+        usage.resetCreditExpirations = response.cedarEmber?.expirations(now: now) ?? []
+        return usage
     }
 
     /// A model's own weekly limit, e.g. "Weekly (Fable)", shown as "Fable"
@@ -533,5 +605,17 @@ enum ClaudeError: LocalizedError {
         case .notSignedIn, .refreshRequired, .keychainUnavailable: return true
         case .rateLimited, .usageUnavailable, .badResponse, .httpStatus: return false
         }
+    }
+}
+
+extension ClaudeProvider.UsageResponse {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        fiveHour = try values.decodeIfPresent(Window.self, forKey: .fiveHour)
+        sevenDay = try values.decodeIfPresent(Window.self, forKey: .sevenDay)
+        sevenDayOpus = try values.decodeIfPresent(Window.self, forKey: .sevenDayOpus)
+        limits = try values.decodeIfPresent([Limit].self, forKey: .limits)
+        cedarEmber = (try? values.decode(CedarEmber.self, forKey: .cedarEmber))
+            ?? (try? values.decode(CedarEmber.self, forKey: .resetCredits))
     }
 }

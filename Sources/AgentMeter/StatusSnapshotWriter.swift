@@ -9,6 +9,7 @@ enum StatusSnapshotWriter {
         let accountEmail: String?
         let planType: String?
         let renewal: SubscriptionRenewal?
+        let automaticRenewal: SubscriptionRenewalInfo?
         let proxyPriority: ProxyPriority?
 
         init(
@@ -18,6 +19,7 @@ enum StatusSnapshotWriter {
             accountEmail: String? = nil,
             planType: String? = nil,
             renewal: SubscriptionRenewal? = nil,
+            automaticRenewal: SubscriptionRenewalInfo? = nil,
             proxyPriority: ProxyPriority? = nil
         ) {
             self.id = id
@@ -26,6 +28,7 @@ enum StatusSnapshotWriter {
             self.accountEmail = accountEmail
             self.planType = planType
             self.renewal = renewal
+            self.automaticRenewal = automaticRenewal
             self.proxyPriority = proxyPriority
         }
     }
@@ -43,14 +46,15 @@ enum StatusSnapshotWriter {
     }
 
     nonisolated static func mapProvider(_ input: ProviderInput, now: Date = Date()) -> ProviderStatus {
-        var status = mapState(input, now: now)
+        var status = mapState(input)
+        status.renewal = mapRenewal(auto: input.automaticRenewal, manual: input.renewal, now: now)
         status.proxyPriority = input.proxyPriority.map {
             ProxyPriorityStatus(priority: $0.priority, place: $0.place, loginCount: $0.loginCount)
         }
         return status
     }
 
-    nonisolated private static func mapState(_ input: ProviderInput, now: Date) -> ProviderStatus {
+    nonisolated private static func mapState(_ input: ProviderInput) -> ProviderStatus {
         switch input.state {
         case .loading:
             return ProviderStatus(
@@ -58,8 +62,7 @@ enum StatusSnapshotWriter {
                 displayName: input.displayName,
                 state: "loading",
                 accountEmail: input.accountEmail,
-                planType: input.planType,
-                renewal: mapRenewal(input.renewal, now: now)
+                planType: input.planType
             )
         case .error(let message):
             return ProviderStatus(
@@ -68,8 +71,7 @@ enum StatusSnapshotWriter {
                 state: "error",
                 error: ErrorRedaction.redact(message),
                 accountEmail: input.accountEmail,
-                planType: input.planType,
-                renewal: mapRenewal(input.renewal, now: now)
+                planType: input.planType
             )
         case .ready(let usage):
             return providerStatus(
@@ -78,9 +80,7 @@ enum StatusSnapshotWriter {
                 state: "ready",
                 usage: usage,
                 accountEmail: input.accountEmail,
-                planType: input.planType ?? usage.planName,
-                renewal: input.renewal,
-                now: now
+                planType: input.planType ?? usage.planName
             )
         case .stale(let usage, let error, let since):
             var status = providerStatus(
@@ -89,9 +89,7 @@ enum StatusSnapshotWriter {
                 state: "stale",
                 usage: usage,
                 accountEmail: input.accountEmail,
-                planType: input.planType ?? usage.planName,
-                renewal: input.renewal,
-                now: now
+                planType: input.planType ?? usage.planName
             )
             status.staleSince = since
             status.error = ErrorRedaction.redact(error)
@@ -105,9 +103,7 @@ enum StatusSnapshotWriter {
         state: String,
         usage: ProviderUsage,
         accountEmail: String?,
-        planType: String?,
-        renewal: SubscriptionRenewal?,
-        now: Date
+        planType: String?
     ) -> ProviderStatus {
         ProviderStatus(
             id: id,
@@ -124,7 +120,6 @@ enum StatusSnapshotWriter {
             asOf: usage.asOf,
             accountEmail: accountEmail,
             planType: planType,
-            renewal: mapRenewal(renewal, now: now),
             apiUsage: usage.apiUsage.map(mapAPIUsage)
         )
     }
@@ -142,12 +137,15 @@ enum StatusSnapshotWriter {
     }
 
     nonisolated private static func mapRenewal(
-        _ renewal: SubscriptionRenewal?,
+        auto: SubscriptionRenewalInfo?,
+        manual: SubscriptionRenewal?,
         now: Date
     ) -> RenewalStatus? {
-        guard let renewal else { return nil }
+        guard let renewal = SubscriptionRenewalInfo.effectiveRenewal(auto: auto, manual: manual, now: now) else {
+            return nil
+        }
         return RenewalStatus(
-            expectedAt: renewal.nextRenewal(after: now),
+            expectedAt: renewal.date,
             platform: renewal.platform.rawValue,
             confirmedAt: renewal.confirmedAt
         )
@@ -162,7 +160,9 @@ enum StatusSnapshotWriter {
     }
 
     @MainActor
-    static func writeIfEnabled(store: UsageStore, settings: SettingsStore) {
+    static func writeIfEnabled(
+        store: UsageStore, settings: SettingsStore, to url: URL = StatusPaths.snapshotFileURL
+    ) {
         guard settings.agentAccessEnabled else { return }
 
         let providers = store.visibleProviders.map { provider in
@@ -177,6 +177,7 @@ enum StatusSnapshotWriter {
                 accountEmail: codexMeta.accountEmail ?? proxyEmail,
                 planType: codexMeta.planType,
                 renewal: settings.renewal(for: provider.id),
+                automaticRenewal: store.subscriptionRenewal(for: provider),
                 proxyPriority: store.proxyPriority(for: provider)
             )
         }
@@ -186,7 +187,7 @@ enum StatusSnapshotWriter {
         )
 
         do {
-            try write(snapshot)
+            try write(snapshot, to: url)
         } catch {
             // Snapshot failures must never affect the menu bar app.
         }
@@ -202,8 +203,7 @@ enum StatusSnapshotWriter {
         return (email, CodexPlan.displayName(rawPlan))
     }
 
-    nonisolated static func write(_ snapshot: StatusSnapshot) throws {
-        let url = StatusPaths.snapshotFileURL
+    nonisolated static func write(_ snapshot: StatusSnapshot, to url: URL) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try StatusJSON.encode(snapshot)

@@ -1,4 +1,5 @@
 import XCTest
+import AgentMeterStatusKit
 @testable import AgentMeter
 
 final class StatusSnapshotWriterTests: XCTestCase {
@@ -105,6 +106,46 @@ final class StatusSnapshotWriterTests: XCTestCase {
         XCTAssertEqual(status.balance?.amount, 9.5)
         XCTAssertEqual(status.balance?.currency, "$")
         XCTAssertEqual(status.balance?.kind, "remaining")
+    }
+
+    func testSnapshotExportsTheEffectiveRenewal() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let automaticDate = now.addingTimeInterval(86_400)
+        let manualDate = now.addingTimeInterval(2 * 86_400)
+        let usage = ProviderUsage(planName: "Plus", windows: [], asOf: now)
+
+        func snapshotRenewal(auto: SubscriptionRenewalInfo, manual: SubscriptionRenewal?) -> RenewalStatus? {
+            StatusSnapshotWriter.makeSnapshot(
+                providers: [.init(
+                    id: "codex", displayName: "Codex", state: .ready(usage), renewal: manual, automaticRenewal: auto
+                )],
+                appVersion: "test",
+                generatedAt: now
+            ).providers.first?.renewal
+        }
+
+        let manual = SubscriptionRenewal(anchorDate: manualDate, platform: .apple, remindDaysBefore: 1)
+        let renewing = SubscriptionRenewalInfo(renewsAt: automaticDate)
+        let expected = RenewalStatus(expectedAt: automaticDate, platform: "chatgpt")
+        XCTAssertEqual(snapshotRenewal(auto: renewing, manual: manual), expected)
+        XCTAssertEqual(snapshotRenewal(auto: renewing, manual: nil), expected)
+
+        for automatic in [
+            SubscriptionRenewalInfo(renewsAt: automaticDate, cancelsAt: automaticDate),
+            SubscriptionRenewalInfo(expiresAt: automaticDate),
+            SubscriptionRenewalInfo(isInactive: true),
+        ] {
+            XCTAssertNil(snapshotRenewal(auto: automatic, manual: manual))
+            for platform in [SubscriptionRenewal.Platform.apple, .google] {
+                let confirmed = SubscriptionRenewal(
+                    anchorDate: manualDate, platform: platform, confirmedAt: now, remindDaysBefore: 1
+                )
+                XCTAssertEqual(
+                    snapshotRenewal(auto: automatic, manual: confirmed),
+                    RenewalStatus(expectedAt: manualDate, platform: platform.rawValue, confirmedAt: now)
+                )
+            }
+        }
     }
 
     func testMapsErrorState() {

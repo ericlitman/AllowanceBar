@@ -127,15 +127,44 @@ struct CLIProxyAccountProvider: UsageProvider {
         }
     }
 
+    func codexRenewal(
+        account: CLIProxyClient.Account? = nil, forceRefresh: Bool = false
+    ) async -> SubscriptionRenewalInfo? {
+        guard let (client, account) = await codexAccount(account) else { return nil }
+        return await client.codexRenewal(account, accountCache: accountCache, forceRefresh: forceRefresh)
+    }
+
+    func codexDetails(
+        account: CLIProxyClient.Account? = nil, forceRefresh: Bool = false
+    ) async -> (renewal: SubscriptionRenewalInfo?, credits: [Date?])? {
+        guard let (client, account) = await codexAccount(account) else { return nil }
+        async let renewal = client.codexRenewal(account, accountCache: accountCache, forceRefresh: forceRefresh)
+        async let credits = client.codexResetCredits(account, forceRefresh: forceRefresh, accountCache: accountCache)
+        return await (renewal, credits)
+    }
+
+    private func codexAccount(_ account: CLIProxyClient.Account?) async -> (CLIProxyClient, CLIProxyClient.Account)? {
+        guard login.kind == .codex, let config = proxyConfig() else { return nil }
+        let client = CLIProxyClient(config: config, session: session)
+        if let account { return (client, account) }
+        guard let accounts = try? await client.logins(cache: accountCache),
+              let account = accounts.first(where: { !$0.disabled && login.matches($0) }) else { return nil }
+        return (client, account)
+    }
+
     func fetch() async throws -> ProviderUsage {
         try await fetch(forceRefresh: false)
     }
 
     func fetch(forceRefresh: Bool) async throws -> ProviderUsage {
+        try await fetchWithAccount(forceRefresh: forceRefresh).usage
+    }
+
+    func fetchWithAccount(forceRefresh: Bool) async throws -> (usage: ProviderUsage, account: CLIProxyClient.Account?) {
         guard let config = proxyConfig() else { throw CLIProxyError.notConfigured }
         let cacheKey = config.identity + "|" + id
         if !forceRefresh, let cached = await usageCache.usage(for: cacheKey) {
-            return cached
+            return (cached, nil)
         }
         let client = CLIProxyClient(config: config, session: session, claudeRateLimits: claudeRateLimits)
         let accounts = try await client.logins(force: false, cache: accountCache)
@@ -146,19 +175,22 @@ struct CLIProxyAccountProvider: UsageProvider {
         let usage = try await Self.usage(
             for: account,
             client: client,
+            accountCache: accountCache,
             planCache: planCache,
             modelLimits: modelLimits,
             usageRequests: claudeUsageRequests,
             forceRefresh: forceRefresh,
             now: Date()
         )
-        await usageCache.store(usage, for: cacheKey)
-        return usage
+        let lookupKey = account.kind == .codex ? client.codexLookupKey(for: account) : nil
+        await usageCache.store(usage, for: cacheKey, codexLookupKey: lookupKey)
+        return (usage, account)
     }
 
     static func usage(
         for account: CLIProxyClient.Account,
         client: CLIProxyClient,
+        accountCache: CLIProxyAccountCache = .shared,
         planCache: CLIProxyPlanCache = .shared,
         modelLimits: ClaudeModelLimitMemory = .shared,
         usageRequests: ClaudeUsageRequests = .shared,
@@ -203,6 +235,14 @@ struct CLIProxyAccountProvider: UsageProvider {
         case .codex:
             let data = try await client.codexUsage(account)
             usage = try codexUsage(from: data, fallbackPlan: account.planType, now: now)
+            async let renewal = client.codexRenewal(
+                account, accountCache: accountCache, forceRefresh: forceRefresh, waitForRefresh: false
+            )
+            async let credits = client.codexResetCredits(
+                account, forceRefresh: forceRefresh, accountCache: accountCache, waitForRefresh: false
+            )
+            usage.subscriptionRenewal = await renewal
+            usage.resetCreditExpirations = await credits
         case .antigravity:
             async let plan = client.plan(for: account, cache: planCache)
             let data = try await client.antigravityUsage(account)
@@ -356,63 +396,83 @@ struct CLIProxyAccountProvider: UsageProvider {
     }
 }
 
-/// Keeps each proxy row's last answer for a short while, so a 30-second
-/// refresh interval doesn't send every login's usage request to its provider
-/// twice a minute. An explicit refresh skips it.
-/// Remembers each proxy login's plan for hours: plans rarely change, and
-/// each lookup is one more request through the proxy. A failed lookup keeps
-/// the last known plan and is tried again sooner.
-actor CLIProxyPlanCache {
-    static let shared = CLIProxyPlanCache()
-    static let maxAge: TimeInterval = 6 * 3600
-    static let retryAfter: TimeInterval = 15 * 60
+typealias CLIProxyPlanCache = CLIProxyLookupCache<String>
+
+actor CLIProxyLookupCache<Value: Sendable> {
+    private let maxAge: TimeInterval
+    private let keepsLastValueOnFailure: Bool
+    static var retryAfter: TimeInterval { 15 * 60 }
+
+    init(maxAge: TimeInterval = 6 * 3600, keepsLastValueOnFailure: Bool = true) {
+        self.maxAge = maxAge
+        self.keepsLastValueOnFailure = keepsLastValueOnFailure
+    }
 
     private struct Entry {
-        let plan: String?
+        let value: Value?
         let nextCheck: Date
     }
 
     private var entries: [String: Entry] = [:]
-    private var running: [String: Task<String?, Never>] = [:]
+    private var running: [String: Task<Value?, Never>] = [:]
 
-    /// `recheck` asks again even when the plan is still fresh.
-    func plan(
+    func cachedValue(for key: String, now: Date = Date()) -> Value? {
+        guard let entry = entries[key], now < entry.nextCheck else { return nil }
+        return entry.value
+    }
+
+    func value(
         for key: String,
         now: Date = Date(),
         recheck: Bool = false,
-        lookup: @escaping @Sendable () async -> String?
-    ) async -> String? {
-        if !recheck, let entry = entries[key], now < entry.nextCheck { return entry.plan }
-        if let task = running[key] {
-            let fresh = await task.value
-            return fresh ?? entries[key]?.plan
+        waitForRefresh: Bool = true,
+        preferInFlight: Bool = false,
+        lookup: @escaping @Sendable () async -> Value?
+    ) async -> Value? {
+        if waitForRefresh, preferInFlight, let task = running[key] { return await task.value }
+        if !recheck, let entry = entries[key], now < entry.nextCheck { return entry.value }
+        let task: Task<Value?, Never>
+        if let existing = running[key] {
+            task = existing
+        } else {
+            let previous = keepsLastValueOnFailure ? entries[key]?.value : nil
+            task = Task {
+                let fresh = await lookup()
+                let value = fresh ?? previous
+                let wait = fresh == nil ? Self.retryAfter : maxAge
+                entries[key] = Entry(value: value, nextCheck: now.addingTimeInterval(wait))
+                running[key] = nil
+                return value
+            }
+            running[key] = task
         }
-        // Not tied to the caller: when a failed usage request ends the
-        // caller, the answer already on its way is still kept, so the next
-        // refresh doesn't ask again. Callers asking meanwhile share it.
-        let task = Task { await lookup() }
-        running[key] = task
-        let fresh = await task.value
-        running[key] = nil
-        let plan = fresh ?? entries[key]?.plan
-        let wait = fresh == nil ? Self.retryAfter : Self.maxAge
-        entries[key] = Entry(plan: plan, nextCheck: now.addingTimeInterval(wait))
-        return plan
+        if waitForRefresh { return await task.value }
+        return cachedValue(for: key, now: now)
     }
+}
+
+extension CLIProxyLookupCache where Value == String {
+    static let shared = CLIProxyPlanCache()
 }
 
 actor CLIProxyUsageCache {
     static let shared = CLIProxyUsageCache()
     static let maxAge: TimeInterval = 120
 
-    private var entries: [String: (usage: ProviderUsage, at: Date)] = [:]
+    private var entries: [String: (usage: ProviderUsage, at: Date, codexLookupKey: String?)] = [:]
 
-    func usage(for key: String, now: Date = Date()) -> ProviderUsage? {
+    func usage(for key: String, now: Date = Date()) async -> ProviderUsage? {
         guard let entry = entries[key], now.timeIntervalSince(entry.at) < Self.maxAge else { return nil }
-        return entry.usage
+        guard let lookupKey = entry.codexLookupKey else { return entry.usage }
+        var usage = entry.usage
+        async let renewal = CLIProxyClient.renewalCache.cachedValue(for: lookupKey, now: now)
+        async let credits = CLIProxyClient.resetCreditsCache.cachedValue(for: lookupKey, now: now)
+        usage.subscriptionRenewal = await renewal
+        usage.resetCreditExpirations = await credits ?? []
+        return usage
     }
 
-    func store(_ usage: ProviderUsage, for key: String, now: Date = Date()) {
-        entries[key] = (usage, now)
+    func store(_ usage: ProviderUsage, for key: String, codexLookupKey: String?, now: Date = Date()) {
+        entries[key] = (usage, now, codexLookupKey)
     }
 }

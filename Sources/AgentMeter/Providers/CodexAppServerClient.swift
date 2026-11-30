@@ -12,6 +12,7 @@ struct CodexRateLimits: Equatable, Sendable {
     let limitId: String?
     let planType: String?
     let credits: CodexCredits?
+    var resetCreditExpirations: [Date?] = []
 }
 
 struct CodexWindow: Equatable, Sendable {
@@ -154,12 +155,15 @@ enum CodexAppServerClient {
         }
 
         let rawPlan = reading.planType ?? reading.rateLimits?.planType
-        return ProviderUsage(
+        var usage = ProviderUsage(
             planName: CodexPlan.displayName(rawPlan),
             windows: windows,
             asOf: now,
-            balance: balance
+            balance: balance,
+            accountEmail: reading.email
         )
+        usage.resetCreditExpirations = reading.rateLimits?.resetCreditExpirations ?? []
+        return usage
     }
 
     // MARK: - Parsing (pure)
@@ -173,59 +177,48 @@ enum CodexAppServerClient {
         return (account["email"] as? String, account["planType"] as? String)
     }
 
-    nonisolated static func parseRateLimits(_ json: [String: Any]) -> CodexRateLimits? {
-        if let error = json["error"] as? [String: Any] {
-            let message = error["message"] as? String ?? ""
-            if message.contains("authentication required") {
-                return nil
+    struct ResponseHeader: Decodable {
+        struct ResponseError { let message: String? }
+
+        private enum CodingKeys: CodingKey { case id, error }
+        private enum ErrorKeys: CodingKey { case message }
+        let id: Int
+        let error: ResponseError?
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.decode(Int.self, forKey: .id)
+            if fields.contains(.error), (try? fields.decodeNil(forKey: .error)) != true {
+                let details = try? fields.nestedContainer(keyedBy: ErrorKeys.self, forKey: .error)
+                error = ResponseError(message: try? details?.decode(String.self, forKey: .message))
+            } else {
+                error = nil
             }
-            return nil
         }
-        guard let result = json["result"] as? [String: Any],
-              let rateLimits = result["rateLimits"] as? [String: Any] else {
-            return nil
-        }
-        return rateLimitsFromDict(rateLimits)
+
+        var requiresAuthentication: Bool { error?.message?.contains("authentication required") == true }
     }
 
-    nonisolated static func isAuthenticationRequiredError(_ json: [String: Any]) -> Bool {
-        guard let error = json["error"] as? [String: Any] else { return false }
-        let message = error["message"] as? String ?? ""
-        return message.contains("authentication required")
-    }
+    static func parseRateLimits(_ data: Data) -> CodexRateLimits? {
+        struct Envelope: Decodable {
+            struct Result: Decodable {
+                let rateLimits: CodexRateLimits
+                let rateLimitResetCredits: CodexResetCredits?
 
-    nonisolated static func rateLimitsFromDict(_ dict: [String: Any]) -> CodexRateLimits {
-        let primary = (dict["primary"] as? [String: Any]).flatMap(windowFromDict)
-        let secondary = (dict["secondary"] as? [String: Any]).flatMap(windowFromDict)
-        let limitId = dict["limitId"] as? String
-        let planType = dict["planType"] as? String
-        var credits: CodexCredits?
-        if let creditsDict = dict["credits"] as? [String: Any] {
-            credits = CodexCredits(
-                hasCredits: creditsDict["hasCredits"] as? Bool ?? false,
-                unlimited: creditsDict["unlimited"] as? Bool ?? false,
-                balance: creditsDict["balance"] as? String ?? "0"
-            )
-        }
-        return CodexRateLimits(
-            primary: primary,
-            secondary: secondary,
-            limitId: limitId,
-            planType: planType,
-            credits: credits
-        )
-    }
+                enum CodingKeys: CodingKey { case rateLimits, rateLimitResetCredits }
 
-    nonisolated static func windowFromDict(_ dict: [String: Any]) -> CodexWindow? {
-        guard let usedPercent = dict["usedPercent"] as? Double else { return nil }
-        let minutes = dict["windowDurationMins"] as? Int ?? 0
-        var resetsAt: Date?
-        if let epoch = dict["resetsAt"] as? Double {
-            resetsAt = Date(timeIntervalSince1970: epoch)
-        } else if let epoch = dict["resetsAt"] as? Int {
-            resetsAt = Date(timeIntervalSince1970: TimeInterval(epoch))
+                init(from decoder: Decoder) throws {
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    rateLimits = try fields.decode(CodexRateLimits.self, forKey: .rateLimits)
+                    rateLimitResetCredits = try? fields.decode(CodexResetCredits.self, forKey: .rateLimitResetCredits)
+                }
+            }
+            let result: Result
         }
-        return CodexWindow(usedPercent: usedPercent, windowMinutes: minutes, resetsAt: resetsAt)
+        guard let reply = try? JSONDecoder().decode(Envelope.self, from: data) else { return nil }
+        var limits = reply.result.rateLimits
+        limits.resetCreditExpirations = reply.result.rateLimitResetCredits?.expirations ?? []
+        return limits
     }
 
     // MARK: - Binary resolution
@@ -286,22 +279,23 @@ enum CodexAppServerClient {
                 buffer = String(buffer[newlineRange.upperBound...])
                 guard !line.isEmpty,
                       let data = line.data(using: .utf8),
-                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let id = object["id"] as? Int else {
+                      let header = try? JSONDecoder().decode(ResponseHeader.self, from: data) else {
                     continue
                 }
 
-                pendingIDs.remove(id)
-                switch id {
+                pendingIDs.remove(header.id)
+                switch header.id {
                 case 2:
-                    accountInfo = parseAccount(object)
+                    if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        accountInfo = parseAccount(object)
+                    }
                 case 3:
-                    if isAuthenticationRequiredError(object) {
+                    if header.requiresAuthentication {
                         rateLimitsAuthRequired = true
-                    } else if let limits = parseRateLimits(object) {
+                    } else if let limits = parseRateLimits(data) {
                         rateLimits = limits
-                    } else if let error = object["error"] as? [String: Any] {
-                        let message = error["message"] as? String ?? L("Codex protocol error")
+                    } else if let error = header.error {
+                        let message = error.message ?? L("Codex protocol error")
                         throw CodexAppServerError.protocolError(message)
                     }
                 default:
@@ -352,5 +346,69 @@ enum CodexAppServerClient {
         if process.isRunning {
             process.interrupt()
         }
+    }
+}
+
+extension CodexRateLimits: Decodable {
+    private enum Keys: CodingKey { case primary, secondary, limitId, planType, credits }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        primary = try? fields.decode(CodexWindow.self, forKey: .primary)
+        secondary = try? fields.decode(CodexWindow.self, forKey: .secondary)
+        limitId = try? fields.decode(String.self, forKey: .limitId)
+        planType = try? fields.decode(String.self, forKey: .planType)
+        credits = try? fields.decode(CodexCredits.self, forKey: .credits)
+    }
+}
+
+extension CodexWindow: Decodable {
+    private enum Keys: CodingKey { case usedPercent, windowDurationMins, resetsAt }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        usedPercent = try fields.decode(Double.self, forKey: .usedPercent)
+        windowMinutes = (try? fields.decode(Int.self, forKey: .windowDurationMins)) ?? 0
+        resetsAt = (try? fields.decode(Double.self, forKey: .resetsAt)).map(Date.init(timeIntervalSince1970:))
+    }
+}
+
+extension CodexCredits: Decodable {
+    private enum Keys: CodingKey { case hasCredits, unlimited, balance }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        hasCredits = (try? fields.decode(Bool.self, forKey: .hasCredits)) ?? false
+        unlimited = (try? fields.decode(Bool.self, forKey: .unlimited)) ?? false
+        balance = (try? fields.decode(String.self, forKey: .balance)) ?? "0"
+    }
+}
+
+struct CodexResetCredits: Decodable {
+    let expirations: [Date?]
+    private enum Keys: String, CodingKey {
+        case credits, status, expiresAt
+        case expires_at
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        var list = try fields.nestedUnkeyedContainer(forKey: .credits)
+        var dates: [Date?] = []
+        while !list.isAtEnd {
+            let element = try list.superDecoder()
+            guard let credit = try? element.container(keyedBy: Keys.self),
+                  (try? credit.decode(String.self, forKey: .status)) == "available" else { continue }
+            let key: Keys = credit.contains(.expiresAt) ? .expiresAt : .expires_at
+            if !credit.contains(key) || (try? credit.decodeNil(forKey: key)) == true {
+                dates.append(nil)
+            } else if let epoch = try? credit.decode(Double.self, forKey: key) {
+                dates.append(Date(timeIntervalSince1970: epoch))
+            } else if let raw = try? credit.decode(String.self, forKey: key),
+                      let date = ISO8601DateFormatter.flexible.date(from: raw) ?? ISO8601DateFormatter.plain.date(from: raw) {
+                dates.append(date)
+            }
+        }
+        expirations = dates
     }
 }

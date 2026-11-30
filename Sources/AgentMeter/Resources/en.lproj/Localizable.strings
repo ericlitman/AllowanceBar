@@ -88,6 +88,8 @@
 	<string>Background opacity</string>
 	<key>Balance works through the limited rate-limits endpoint.</key>
 	<string>Balance works through the limited rate-limits endpoint.</string>
+	<key>Banked resets:</key>
+	<string>Banked resets:</string>
 	<key>Based on AgentMeter by Felix Torres (MIT License).</key>
 	<string>Based on AgentMeter by Felix Torres (MIT License).</string>
 	<key>Billed through</key>
@@ -118,6 +120,8 @@
 	<string>Cache read tokens</string>
 	<key>Cancel</key>
 	<string>Cancel</string>
+	<key>Cancels %@</key>
+	<string>Cancels %@</string>
 	<key>ChatGPT</key>
 	<string>ChatGPT</string>
 	<key>Check connection</key>
@@ -194,6 +198,8 @@
 	<string>Enable notifications to change this.</string>
 	<key>Enter a valid server address. A proxy on another Mac needs https or a Tailscale name ending in .ts.net.</key>
 	<string>Enter a valid server address. A proxy on another Mac needs https or a Tailscale name ending in .ts.net.</string>
+	<key>Expires %@</key>
+	<string>Expires %@</string>
 	<key>Failed to parse Venice response: %@</key>
 	<string>Failed to parse Venice response: %@</string>
 	<key>Finish setting up this Meta account: run muse with the same variables as the login command in Settings</key>
@@ -272,6 +278,8 @@
 	<string>Meta couldn't report Muse Code usage right now</string>
 	<key>Month to date (UTC)</key>
 	<string>Month to date (UTC)</string>
+	<key>Monthly</key>
+	<string>Monthly</string>
 	<key>Muse Code CLI not found</key>
 	<string>Muse Code CLI not found</string>
 	<key>Muse Code asked to wait before checking usage again</key>
@@ -288,6 +296,8 @@
 	<string>Muse Code timed out</string>
 	<key>Nano View</key>
 	<string>Nano View</string>
+	<key>No expiry</key>
+	<string>No expiry</string>
 	<key>Not confirmed yet — check the platform that bills you.</key>
 	<string>Not confirmed yet — check the platform that bills you.</string>
 	<key>Not signed in</key>
@@ -454,6 +464,8 @@
 	<string>Works for usage monitoring.</string>
 	<key>Writes a machine-readable usage snapshot (never credentials) to Application Support for the allowancebar command-line tool and other local agents.</key>
 	<string>Writes a machine-readable usage snapshot (never credentials) to Application Support for the allowancebar command-line tool and other local agents.</string>
+	<key>Yearly</key>
+	<string>Yearly</string>
 	<key>Your key is valid, but Z.ai does not publish usage or balance data for pay-as-you-go API keys. Allowance Bar can only show numbers for GLM Coding Plan keys. Your key is fine for calling models — Allowance Bar just has nothing to display.</key>
 	<string>Your key is valid, but Z.ai does not publish usage or balance data for pay-as-you-go API keys. Allowance Bar can only show numbers for GLM Coding Plan keys. Your key is fine for calling models — Allowance Bar just has nothing to display.</string>
 	<key>Z.ai API returned code %lld</key>
@@ -468,6 +480,10 @@
 	<string>data is stale</string>
 	<key>error</key>
 	<string>error</string>
+	<key>expiring soon</key>
+	<string>expiring soon</string>
+	<key>expiring very soon</key>
+	<string>expiring very soon</string>
 	<key>high usage</key>
 	<string>high usage</string>
 	<key>loading</key>

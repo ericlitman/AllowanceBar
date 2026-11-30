@@ -71,7 +71,8 @@ struct ClaudeProxyQuota: Equatable, Sendable {
         now: Date = Date(),
         fableName: String = "Fable",
         remembered: [UsageWindow] = [],
-        rememberedAt: Date? = nil
+        rememberedAt: Date? = nil,
+        includesRememberedResetCredits: Bool = false
     ) -> ProviderUsage {
         func ended(_ window: Window) -> Bool {
             window.resetsAt.map { $0 <= now } ?? false
@@ -97,7 +98,7 @@ struct ClaudeProxyQuota: Equatable, Sendable {
             window(sevenDay, L("Weekly limit"), hours: 7 * 24),
             fable,
         ].compactMap { $0 }
-        var asOf = observedAt
+        var asOf = includesRememberedResetCredits ? min(observedAt, rememberedAt ?? observedAt) : observedAt
         for window in remembered where !windows.contains(where: { $0.label == window.label }) {
             let ended = window.resetsAt.map { $0 <= now } ?? false
             windows.append(ended
@@ -136,6 +137,7 @@ actor ClaudeModelLimitMemory {
 
     private struct Entry {
         var windows: [UsageWindow] = []
+        var resetCreditExpirations: [Date?] = []
         /// When the usage endpoint answered with `windows`.
         var answeredAt: Date?
         /// The last usage request, answered or failed.
@@ -148,7 +150,12 @@ actor ClaudeModelLimitMemory {
     /// none, so an account without them needs no further request.
     func remember(_ usage: ProviderUsage, email: String?, now: Date = Date()) {
         guard let key = Self.key(email) else { return }
-        entries[key] = Entry(windows: usage.windows.filter { $0.shortName != nil }, answeredAt: now, triedAt: now)
+        entries[key] = Entry(
+            windows: usage.windows.filter { $0.shortName != nil },
+            resetCreditExpirations: usage.resetCreditExpirations,
+            answeredAt: now,
+            triedAt: now
+        )
     }
 
     /// A usage request that failed waits as long as an answer, so header
@@ -178,14 +185,17 @@ actor ClaudeModelLimitMemory {
         let fableName = entry?.windows.lazy.compactMap(\.shortName)
             .first { $0.lowercased().hasPrefix("fable") } ?? "Fable"
         let oldAnswer = entry?.answeredAt.flatMap { now.timeIntervalSince($0) >= Self.maxAge ? $0 : nil }
-        let usage = quota.usage(
+        let activeCredits = entry?.resetCreditExpirations.filter { $0.map { $0 > now } ?? true } ?? []
+        var usage = quota.usage(
             plan: plan,
             now: now,
             fableName: fableName,
             remembered: entry?.windows ?? [],
-            rememberedAt: oldAnswer
+            rememberedAt: oldAnswer,
+            includesRememberedResetCredits: !activeCredits.isEmpty
         )
         guard let entry else { return (usage, false) }
+        usage.resetCreditExpirations = activeCredits
         return (usage, now.timeIntervalSince(entry.triedAt) < Self.maxAge)
     }
 
