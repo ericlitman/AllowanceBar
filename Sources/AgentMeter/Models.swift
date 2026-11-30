@@ -284,6 +284,7 @@ struct SubscriptionRenewalInfo: Equatable, Sendable {
     var expiresAt: Date?
     var cancelsAt: Date?
     var billingPeriod: String?
+    var isInactive = false
 }
 
 /// Normalized usage snapshot for one provider.

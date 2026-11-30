@@ -127,21 +127,26 @@ struct CLIProxyAccountProvider: UsageProvider {
         }
     }
 
-    func codexRenewal(forceRefresh: Bool) async -> SubscriptionRenewalInfo? {
-        guard let (client, account) = await codexAccount() else { return nil }
+    func codexRenewal(
+        account: CLIProxyClient.Account? = nil, forceRefresh: Bool = false
+    ) async -> SubscriptionRenewalInfo? {
+        guard let (client, account) = await codexAccount(account) else { return nil }
         return await client.codexRenewal(account, accountCache: accountCache, forceRefresh: forceRefresh)
     }
 
-    func codexDetails(forceRefresh: Bool) async -> (renewal: SubscriptionRenewalInfo?, credits: [Date?])? {
-        guard let (client, account) = await codexAccount() else { return nil }
+    func codexDetails(
+        account: CLIProxyClient.Account? = nil, forceRefresh: Bool = false
+    ) async -> (renewal: SubscriptionRenewalInfo?, credits: [Date?])? {
+        guard let (client, account) = await codexAccount(account) else { return nil }
         async let renewal = client.codexRenewal(account, accountCache: accountCache, forceRefresh: forceRefresh)
         async let credits = client.codexResetCredits(account, forceRefresh: forceRefresh, accountCache: accountCache)
         return await (renewal, credits)
     }
 
-    private func codexAccount() async -> (CLIProxyClient, CLIProxyClient.Account)? {
+    private func codexAccount(_ account: CLIProxyClient.Account?) async -> (CLIProxyClient, CLIProxyClient.Account)? {
         guard login.kind == .codex, let config = proxyConfig() else { return nil }
         let client = CLIProxyClient(config: config, session: session)
+        if let account { return (client, account) }
         guard let accounts = try? await client.logins(cache: accountCache),
               let account = accounts.first(where: { !$0.disabled && login.matches($0) }) else { return nil }
         return (client, account)
@@ -152,10 +157,14 @@ struct CLIProxyAccountProvider: UsageProvider {
     }
 
     func fetch(forceRefresh: Bool) async throws -> ProviderUsage {
+        try await fetchWithAccount(forceRefresh: forceRefresh).usage
+    }
+
+    func fetchWithAccount(forceRefresh: Bool) async throws -> (usage: ProviderUsage, account: CLIProxyClient.Account?) {
         guard let config = proxyConfig() else { throw CLIProxyError.notConfigured }
         let cacheKey = config.identity + "|" + id
         if !forceRefresh, let cached = await usageCache.usage(for: cacheKey) {
-            return cached
+            return (cached, nil)
         }
         let client = CLIProxyClient(config: config, session: session, claudeRateLimits: claudeRateLimits)
         let accounts = try await client.logins(force: false, cache: accountCache)
@@ -175,7 +184,7 @@ struct CLIProxyAccountProvider: UsageProvider {
         )
         let lookupKey = account.kind == .codex ? client.codexLookupKey(for: account) : nil
         await usageCache.store(usage, for: cacheKey, codexLookupKey: lookupKey)
-        return usage
+        return (usage, account)
     }
 
     static func usage(

@@ -17,6 +17,7 @@ private final class MockCLIProxyServer {
     var claudeUsageStatus: Int?
     var extendedUsageStatus: Int?
     var beforeExtendedUsageResponse: (@Sendable () async -> Void)?
+    var beforeCodexUsageResponse: (@Sendable () async -> Void)?
     var codexDetailsStatus = 200
     var beforeCodexDetailsResponse: (@Sendable () async -> Void)?
     var beforeRejectedManagementResponse: (@Sendable () async -> Void)?
@@ -43,6 +44,7 @@ private final class MockCLIProxyServer {
         claudeUsageStatus = nil
         extendedUsageStatus = nil
         beforeExtendedUsageResponse = nil
+        beforeCodexUsageResponse = nil
         codexDetailsStatus = 200
         beforeCodexDetailsResponse = nil
         beforeRejectedManagementResponse = nil
@@ -138,6 +140,7 @@ private final class MockCLIProxyServer {
                     ? subscriptionBody
                     : #"{"credits":[{"status":"available","expires_at":null}]}"#
             } else if url.contains("wham/usage") {
+                if let beforeCodexUsageResponse { beforeSending(beforeCodexUsageResponse) }
                 upstream = """
                 {"plan_type":"plus","rate_limit":{"allowed":true,"limit_reached":false,
                  "primary_window":{"used_percent":12,"limit_window_seconds":18000,"reset_at":1785902974},
@@ -1473,15 +1476,17 @@ final class CLIProxyTests: XCTestCase {
     }
 
     @MainActor
-    func testColdProxyCodexRowPublishesBackgroundDetailsWithoutAnotherRefresh() async throws {
+    func testColdProxyCodexRowPublishesDetailsWithoutReloadingExpiredLoginList() async throws {
         let suite = "CLIProxyTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         let mock = MockCLIProxyURLProtocol.server
+        let usage = ResponseGate()
         let details = ResponseGate()
+        mock.beforeCodexUsageResponse = { await usage.wait() }
         mock.beforeCodexDetailsResponse = { await details.wait() }
-        defer { Task { await details.release() } }
+        defer { Task { await usage.release(); await details.release() } }
         let isolated = CLIProxyConfig(
             baseURL: URL(string: "http://cold-codex-proxy.test:8317")!,
             managementKey: config.managementKey, claudeEmails: [:]
@@ -1492,6 +1497,19 @@ final class CLIProxyTests: XCTestCase {
         let refreshStarted = store.lastRefreshed
 
         let deadline = Date().addingTimeInterval(3)
+        while mock.apiCall(to: "/wham/usage") == nil {
+            guard Date() < deadline else { return XCTFail("Missing the Codex usage request") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let accountCache = proxy.accountCache
+        let accounts = try await accountCache.accounts(for: isolated) {
+            throw CLIProxyError.loginRemoved
+        }
+        _ = try await accountCache.accounts(
+            for: isolated, force: true, now: Date().addingTimeInterval(-CLIProxyAccountCache.freshness - 1)
+        ) { accounts }
+        await usage.release()
+
         while store.state(for: proxy.id).usage == nil || mock.apiCalls().count < 2 {
             guard Date() < deadline else { return XCTFail("Missing usage or pending Codex detail request") }
             try await Task.sleep(for: .milliseconds(5))
@@ -1511,6 +1529,7 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(updated.windows, initial.windows)
         XCTAssertEqual(store.lastRefreshed, refreshStarted)
         XCTAssertEqual(mock.apiCalls().count, 3)
+        XCTAssertEqual(mock.requestLog().filter { $0.hasSuffix("/auth-files") }.count, 1)
     }
 
     @MainActor
@@ -1561,6 +1580,10 @@ final class CLIProxyTests: XCTestCase {
         }
         XCTAssertEqual(snapshot()?.providers.map(\.id), [local.id])
         XCTAssertNil(snapshot()?.providers.first?.proxyPriority)
+        XCTAssertNotNil(snapshot()?.providers.first?.renewal)
+        _ = try await accountCache.accounts(
+            for: isolated, force: true, now: Date().addingTimeInterval(-CLIProxyAccountCache.freshness - 1)
+        ) { accounts }
         await logins.release()
 
         while snapshot()?.providers.first?.proxyPriority == nil || mock.apiCall(to: "/backend-api/subscriptions") == nil {
@@ -1577,8 +1600,19 @@ final class CLIProxyTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertEqual(store.subscriptionRenewal(for: local)?.cancelsAt, Date(timeIntervalSince1970: Double(cancellation)))
+        XCTAssertNil(snapshot()?.providers.first?.renewal)
         XCTAssertNil(defaults.dictionary(forKey: "renewalTrackerState")?[local.id])
         XCTAssertEqual(mock.apiCalls().count, 1)
+        XCTAssertEqual(mock.requestLog().filter { $0.hasSuffix("/auth-files") }.count, 2)
+
+        store.credentialsDidChange(for: [proxy.id])
+        XCTAssertEqual(store.state(for: proxy.id), .loading)
+        XCTAssertNotNil(store.state(for: local.id).usage)
+        XCTAssertNil(store.subscriptionRenewal(for: local))
+        while store.subscriptionRenewal(for: local) == nil {
+            guard Date() < deadline else { return XCTFail("Missing local renewal after the credential refresh") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     @MainActor

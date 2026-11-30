@@ -197,11 +197,9 @@ struct ProviderModule: View {
     static func renewalPresentation(
         automatic: SubscriptionRenewalInfo?, manual: SubscriptionRenewal?, now: Date = .now
     ) -> (text: String?, manual: SubscriptionRenewal?) {
-        if manual?.overridesAutomaticRenewal(at: now) != true,
-           let text = SubscriptionRenewalInfo.hoverText(auto: automatic, manual: nil, now: now) {
-            return (text, nil)
-        }
-        return (SubscriptionRenewalInfo.hoverText(auto: nil, manual: manual, now: now), manual)
+        let text = SubscriptionRenewalInfo.hoverText(auto: automatic, manual: manual, now: now)
+        let usesAutomatic = SubscriptionRenewalInfo.usesAutomaticBilling(auto: automatic, manual: manual, now: now)
+        return (text, usesAutomatic ? nil : manual)
     }
 
     /// The provider name. With a dashboard it is a plain button rather than a
