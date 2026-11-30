@@ -197,6 +197,14 @@ enum MuseServeClient {
 
     nonisolated static func usage(from reading: MuseUsageReading, now: Date) -> ProviderUsage {
         var windows: [UsageWindow] = []
+        if let weekly = reading.weekly {
+            windows.append(UsageWindow(
+                label: L("Weekly limit"),
+                usedPercent: weekly.usedPercent,
+                resetsAt: weekly.resetsAt,
+                duration: 7 * 86_400
+            ))
+        }
         if let window = reading.window {
             let minutes = window.minutes ?? 0
             windows.append(UsageWindow(
@@ -204,14 +212,6 @@ enum MuseServeClient {
                 usedPercent: window.usedPercent,
                 resetsAt: window.resetsAt,
                 duration: CodexUsageReader.windowDuration(minutes: minutes)
-            ))
-        }
-        if let weekly = reading.weekly {
-            windows.append(UsageWindow(
-                label: L("Weekly limit"),
-                usedPercent: weekly.usedPercent,
-                resetsAt: weekly.resetsAt,
-                duration: 7 * 86_400
             ))
         }
         let email = reading.accountLabel.flatMap { $0.contains("@") ? $0 : nil }

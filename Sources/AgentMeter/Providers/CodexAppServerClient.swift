@@ -156,7 +156,7 @@ enum CodexAppServerClient {
         let rawPlan = reading.planType ?? reading.rateLimits?.planType
         return ProviderUsage(
             planName: CodexPlan.displayName(rawPlan),
-            windows: windows,
+            windows: CodexUsageReader.orderedWindows(windows),
             asOf: now,
             balance: balance
         )

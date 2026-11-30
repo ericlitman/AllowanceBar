@@ -347,7 +347,7 @@ final class CLIProxyTests: XCTestCase {
 
         let usage = try await row.fetch()
 
-        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [56, 77])
+        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [77, 56])
         XCTAssertEqual(usage.planName, "Pro")
         XCTAssertEqual(usage.asOf?.timeIntervalSinceNow ?? 0, -60, accuracy: 5, "The row shows when the proxy saw them")
         let urls = MockCLIProxyURLProtocol.server.apiCalls().compactMap { $0["url"] as? String }
@@ -370,7 +370,7 @@ final class CLIProxyTests: XCTestCase {
 
         let usage = try await provider.fetch()
 
-        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [56, 77])
+        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [77, 56])
         XCTAssertEqual(usage.planName, "Max", "Same account: Claude Code's saved plan")
         XCTAssertEqual(usage.accountEmail, "Main@Example.com")
         XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), ["GET proxy.test/v0/management/auth-files"])
@@ -386,10 +386,10 @@ final class CLIProxyTests: XCTestCase {
         let first = try await row.fetch(forceRefresh: true)
         let second = try await row.fetch(forceRefresh: true)
 
-        XCTAssertEqual(first.windows.map(\.shortLabel), ["5h", "Week", "Fable"])
-        XCTAssertEqual(first.windows.map(\.usedPercent), [42, 50, 30])
-        XCTAssertEqual(second.windows.map(\.shortLabel), ["5h", "Week", "Fable"])
-        XCTAssertEqual(second.windows.map { $0.usedPercent.rounded() }, [56, 77, 30], "Headers, then the remembered Fable limit")
+        XCTAssertEqual(first.windows.map(\.shortLabel), ["Week", "5h", "Fable"])
+        XCTAssertEqual(first.windows.map(\.usedPercent), [50, 42, 30])
+        XCTAssertEqual(second.windows.map(\.shortLabel), ["Week", "5h", "Fable"])
+        XCTAssertEqual(second.windows.map { $0.usedPercent.rounded() }, [77, 56, 30], "Headers, then the remembered Fable limit")
         let usageCalls = MockCLIProxyURLProtocol.server.apiCalls().filter { ($0["url"] as? String) == ClaudeProvider.usageURL.absoluteString }
         XCTAssertEqual(usageCalls.count, 1)
     }
@@ -403,8 +403,8 @@ final class CLIProxyTests: XCTestCase {
         let first = try await provider.fetch()
         let second = try await provider.fetch()
 
-        XCTAssertEqual(first.windows.map(\.usedPercent), [42, 50, 30], "This Mac's login answers first")
-        XCTAssertEqual(second.windows.map { $0.usedPercent.rounded() }, [56, 77, 30])
+        XCTAssertEqual(first.windows.map(\.usedPercent), [50, 42, 30], "This Mac's login answers first")
+        XCTAssertEqual(second.windows.map { $0.usedPercent.rounded() }, [77, 56, 30])
         XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog().filter { $0.contains("oauth/usage") }.count, 1)
     }
 
@@ -477,8 +477,8 @@ final class CLIProxyTests: XCTestCase {
         let first = try await row.fetch(forceRefresh: true)
         let second = try await row.fetch(forceRefresh: true)
 
-        XCTAssertEqual(first.windows.map { $0.usedPercent.rounded() }, [56, 77])
-        XCTAssertEqual(second.windows.map { $0.usedPercent.rounded() }, [56, 77])
+        XCTAssertEqual(first.windows.map { $0.usedPercent.rounded() }, [77, 56])
+        XCTAssertEqual(second.windows.map { $0.usedPercent.rounded() }, [77, 56])
         let usageCalls = MockCLIProxyURLProtocol.server.apiCalls().filter { ($0["url"] as? String) == ClaudeProvider.usageURL.absoluteString }
         XCTAssertEqual(usageCalls.count, 1, "The second refresh doesn't ask again")
     }
@@ -491,7 +491,7 @@ final class CLIProxyTests: XCTestCase {
 
         let usage = try await provider.fetch()
 
-        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [56, 77])
+        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [77, 56])
     }
 
     func testProxyNumbersMapLikeTheUsageEndpoint() throws {
@@ -509,8 +509,8 @@ final class CLIProxyTests: XCTestCase {
 
         let usage = quota.usage(plan: "pro", now: now)
 
-        XCTAssertEqual(usage.windows.map(\.usedPercent), [0, 100], "A passed reset empties the window; rejected is full")
-        XCTAssertEqual(usage.windows.map(\.resetsAt), [nil, now.addingTimeInterval(3_600)])
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [100, 0], "A passed reset empties the window; rejected is full")
+        XCTAssertEqual(usage.windows.map(\.resetsAt), [now.addingTimeInterval(3_600), nil])
         XCTAssertEqual(usage.planName, "Pro")
         XCTAssertNil(ClaudeProxyQuota(signals: [:], observedAt: "2027-01-15T02:00:00Z"), "No headers yet")
         XCTAssertNil(ClaudeProxyQuota(signals: ["anthropic-ratelimit-unified-5h-utilization": "0.3"], observedAt: nil))
@@ -536,8 +536,8 @@ final class CLIProxyTests: XCTestCase {
 
         let usage = quota.usage(plan: "pro", now: now)
 
-        XCTAssertEqual(usage.windows.map(\.label), ["5h limit", "Weekly limit", "Weekly (Fable)"])
-        XCTAssertEqual(usage.windows.map(\.shortLabel), ["5h", "Week", "Fable"])
+        XCTAssertEqual(usage.windows.map(\.label), ["Weekly limit", "5h limit", "Weekly (Fable)"])
+        XCTAssertEqual(usage.windows.map(\.shortLabel), ["Week", "5h", "Fable"])
         XCTAssertEqual(usage.windows[2].usedPercent, 91, accuracy: 0.001)
         XCTAssertEqual(usage.windows[2].resetsAt, Date(timeIntervalSince1970: TimeInterval(reset)))
 
@@ -885,7 +885,7 @@ final class CLIProxyTests: XCTestCase {
 
         let usage = try await row.fetch()
 
-        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [56, 77], "Messages went through, so it isn't free")
+        XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [77, 56], "Messages went through, so it isn't free")
         XCTAssertNil(usage.note)
     }
 
@@ -1129,10 +1129,10 @@ final class CLIProxyTests: XCTestCase {
 
         let usage = try await provider.fetch()
 
-        XCTAssertEqual(usage.windows.map(\.usedPercent), [12, 40])
-        XCTAssertEqual(usage.windows.map(\.duration), [5 * 3600, 7 * 24 * 3600])
-        XCTAssertEqual(usage.windows.first?.resetsAt, Date(timeIntervalSince1970: 1785902974))
-        XCTAssertNotNil(usage.windows.last?.resetsAt)
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [40, 12])
+        XCTAssertEqual(usage.windows.map(\.duration), [7 * 24 * 3600, 5 * 3600])
+        XCTAssertNotNil(usage.windows.first?.resetsAt)
+        XCTAssertEqual(usage.windows.last?.resetsAt, Date(timeIntervalSince1970: 1785902974))
         XCTAssertEqual(usage.planName, CodexPlan.displayName("plus"))
         XCTAssertEqual(usage.accountEmail, "main@example.com")
         XCTAssertEqual(provider.displayName, "Codex — MAIN@example.com")
@@ -1161,12 +1161,12 @@ final class CLIProxyTests: XCTestCase {
         let usage = try await provider.fetch()
 
         XCTAssertEqual(usage.windows.map(\.label), [
-            "Gemini · \(L("5h limit"))",
             "Gemini · \(L("Weekly limit"))",
+            "Gemini · \(L("5h limit"))",
             "Claude and GPT · \(L("5h limit"))",
         ])
-        XCTAssertEqual(usage.windows.map(\.usedPercent).map { $0.rounded() }, [10, 50, 75])
-        XCTAssertEqual(usage.windows.first?.duration, 5 * 3600)
+        XCTAssertEqual(usage.windows.map(\.usedPercent).map { $0.rounded() }, [50, 10, 75])
+        XCTAssertEqual(usage.windows.first?.duration, 7 * 24 * 3600)
         XCTAssertEqual(usage.planName, "Google AI Pro", "The paid tier's own name")
         let tier = try XCTUnwrap(MockCLIProxyURLProtocol.server.apiCall(to: CLIProxyClient.antigravityCodeAssistURL))
         XCTAssertEqual(tier["data"] as? String, CLIProxyClient.antigravityCodeAssistBody)

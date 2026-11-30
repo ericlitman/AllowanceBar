@@ -46,7 +46,7 @@ final class PaceTests: XCTestCase {
             plan: nil,
             now: now
         )
-        XCTAssertEqual(claude.windows.map(\.duration), [5 * 3600, week])
+        XCTAssertEqual(claude.windows.map(\.duration), [week, 5 * 3600])
 
         XCTAssertEqual(CodexUsageReader.windowDuration(minutes: 300), 18_000)
         XCTAssertNil(CodexUsageReader.windowDuration(minutes: 0))

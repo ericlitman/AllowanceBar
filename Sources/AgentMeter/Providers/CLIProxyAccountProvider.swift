@@ -255,7 +255,12 @@ struct CLIProxyAccountProvider: UsageProvider {
         }
 
         let plan = (json["plan_type"] as? String) ?? fallbackPlan
-        return ProviderUsage(planName: CodexPlan.displayName(plan), windows: windows, asOf: now, balance: balance)
+        return ProviderUsage(
+            planName: CodexPlan.displayName(plan),
+            windows: CodexUsageReader.orderedWindows(windows),
+            asOf: now,
+            balance: balance
+        )
     }
 
     // MARK: - Antigravity
@@ -314,10 +319,10 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     private static func antigravityPeriod(_ period: String?, name: String?) -> (Int, String, TimeInterval?) {
         switch period {
-        case "5h", "five-hour", "five_hour":
-            return (0, L("5h limit"), 5 * 3600)
         case "weekly", "week":
-            return (1, L("Weekly limit"), 7 * 24 * 3600)
+            return (0, L("Weekly limit"), 7 * 24 * 3600)
+        case "5h", "five-hour", "five_hour":
+            return (1, L("5h limit"), 5 * 3600)
         default:
             var label = name?.trimmingCharacters(in: .whitespaces) ?? ""
             if label.lowercased().hasSuffix(" remaining") {

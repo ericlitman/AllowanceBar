@@ -444,8 +444,8 @@ struct ClaudeProvider: AccountConfigurableProvider {
         }
 
         var windows = [
-            window(response.fiveHour, L("5h limit"), hours: 5),
             window(response.sevenDay, L("Weekly limit"), hours: 7 * 24),
+            window(response.fiveHour, L("5h limit"), hours: 5),
             window(response.sevenDayOpus, L("Weekly (Opus)"), hours: 7 * 24, shortName: "Opus"),
         ].compactMap { $0 }
         for limit in response.limits ?? [] {
