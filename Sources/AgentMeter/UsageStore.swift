@@ -14,6 +14,8 @@ final class UsageStore: ObservableObject {
     /// The proxy's latest login list, for each row's place in its order of
     /// use. Kept when the proxy can't be reached; empty without a proxy.
     @Published var proxyAccounts: [CLIProxyClient.Account] = []
+    private var renewalRefresh = 0
+    @Published private var codexRenewals: [CLIProxyLoginKey: SubscriptionRenewalInfo] = [:]
     let settings: SettingsStore
     lazy var notificationManager = NotificationManager()
 
@@ -277,6 +279,36 @@ final class UsageStore: ObservableObject {
         return ProxyPriority.of(login, in: accounts)
     }
 
+    func subscriptionRenewal(for provider: any UsageProvider) -> SubscriptionRenewalInfo? {
+        if let renewal = state(for: provider.id).usage?.subscriptionRenewal { return renewal }
+        guard let local = localAccountEmails(among: [provider]).first,
+              let login = Self.proxyLogin(for: local, among: proxyLogins),
+              settings.mode(for: login.providerID) != .off else { return nil }
+        return codexRenewals[login] ?? state(for: login.providerID).usage?.subscriptionRenewal
+    }
+
+    private func refreshLocalCodexRenewals() async {
+        renewalRefresh += 1
+        let generation = renewalRefresh
+        let logins = proxyLogins
+        let matched = Set(visibleProviders.compactMap { provider -> CLIProxyLoginKey? in
+            guard let local = localAccountEmails(among: [provider]).first,
+                  ProviderAccountConfig.baseProviderID(of: local.providerID) == "codex",
+                  let login = Self.proxyLogin(for: local, among: logins),
+                  settings.mode(for: login.providerID) != .off else { return nil }
+            return login
+        })
+        var renewals: [CLIProxyLoginKey: SubscriptionRenewalInfo] = [:]
+        await withTaskGroup(of: (CLIProxyLoginKey, SubscriptionRenewalInfo?).self) { group in
+            for login in matched {
+                guard let row = providers.first(where: { $0.id == login.providerID }) as? CLIProxyAccountProvider else { continue }
+                group.addTask { (login, await row.codexRenewal()) }
+            }
+            for await (login, info) in group { renewals[login] = info }
+        }
+        if renewalRefresh == generation, codexRenewals != renewals { codexRenewals = renewals }
+    }
+
     func state(for providerID: String) -> ProviderState {
         states[providerID] ?? .loading
     }
@@ -312,6 +344,7 @@ final class UsageStore: ObservableObject {
             if change.rows {
                 await fetchVisible(skipping: &fetched, forceRefresh: forceRefresh)
             }
+            await refreshLocalCodexRenewals()
             // New rows or new places in the proxy's order.
             if change.rows || change.priorities {
                 StatusSnapshotWriter.writeIfEnabled(store: self, settings: settings)

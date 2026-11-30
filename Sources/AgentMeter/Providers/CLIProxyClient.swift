@@ -229,16 +229,17 @@ struct CLIProxyClient: Sendable {
         let authIndex = account.authIndex
         let key = claudeRateLimitKey(account)
         try await claudeRateLimits.check(key)
-        let result = try await apiCall(
-            authIndex: authIndex,
-            method: "GET",
-            url: ClaudeProvider.usageURL.absoluteString,
-            header: [
+        func send(_ url: URL, agent: String) async throws -> APICallResponse {
+            try await apiCall(authIndex: authIndex, method: "GET", url: url.absoluteString, header: [
                 "Accept": "application/json",
                 "anthropic-beta": ClaudeProvider.betaHeader,
-                "User-Agent": ClaudeProvider.userAgent,
-            ]
-        )
+                "User-Agent": agent,
+            ])
+        }
+        var result = try await send(ClaudeProvider.usageURL, agent: ClaudeProvider.usageUserAgent)
+        if ClaudeProvider.retryPlainUsage(status: result.statusCode, body: Data(result.body.utf8)) {
+            result = try await send(ClaudeProvider.plainUsageURL, agent: ClaudeProvider.userAgent)
+        }
         switch result.statusCode {
         case 200:
             guard let usage = try? JSONDecoder().decode(
@@ -270,6 +271,41 @@ struct CLIProxyClient: Sendable {
             header["Chatgpt-Account-Id"] = accountID
         }
         let result = try await apiCall(authIndex: account.authIndex, method: "GET", url: Self.codexUsageURL, header: header)
+        return try Self.upstreamBody(result)
+    }
+
+    static let renewalCache = CLIProxyLookupCache<SubscriptionRenewalInfo>()
+    static let resetCreditsCache = CLIProxyLookupCache<[Date?]>(maxAge: 15 * 60, keepsLastValueOnFailure: false)
+
+    func codexRenewal(_ account: Account, cache: CLIProxyLookupCache<SubscriptionRenewalInfo> = renewalCache) async -> SubscriptionRenewalInfo? {
+        guard let id = account.chatgptAccountID, !id.isEmpty else { return nil }
+        let url = URL(string: "https://chatgpt.com/backend-api/subscriptions")!
+            .appending(queryItems: [URLQueryItem(name: "account_id", value: id)])
+        return await cache.value(for: config.identity + "|" + id) {
+            guard let data = try? await codexDetails(account, url: url.absoluteString) else { return nil }
+            return try? JSONDecoder().decode(SubscriptionRenewalInfo.self, from: data)
+        }
+    }
+
+    func codexResetCredits(_ account: Account, forceRefresh: Bool,
+                           cache: CLIProxyLookupCache<[Date?]> = resetCreditsCache) async -> [Date?] {
+        let key = config.identity + "|" + CLIProxyLoginKey(account: account).providerID
+        return await cache.value(for: key, recheck: forceRefresh) {
+            let url = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+            guard let data = try? await codexDetails(account, url: url, headers: [
+                "OpenAI-Beta": "codex-1", "originator": "Codex Desktop",
+            ]) else { return nil }
+            return try? JSONDecoder().decode(CodexResetCredits.self, from: data).expirations
+        } ?? []
+    }
+
+    private func codexDetails(_ account: Account, url: String, headers: [String: String] = [:]) async throws -> Data {
+        var header = headers
+        header["Accept"] = "application/json"
+        header["User-Agent"] = Self.codexUserAgent
+        header["Chatgpt-Account-Id"] = account.chatgptAccountID
+        let result = try await apiCall(authIndex: account.authIndex, method: "GET", url: url, header: header,
+                                       timeout: Self.planTimeout)
         return try Self.upstreamBody(result)
     }
 
@@ -331,7 +367,7 @@ struct CLIProxyClient: Sendable {
         guard account.kind != .codex else { return nil }
         let key = [config.identity, account.kind.rawValue, account.email.lowercased(), account.projectID ?? ""]
             .joined(separator: "|")
-        return await cache.plan(for: key, recheck: recheck) { await lookUpPlan(account) }
+        return await cache.value(for: key, recheck: recheck) { await lookUpPlan(account) }
     }
 
     /// Shorter than usage requests: a plan is nice to have.

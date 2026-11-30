@@ -50,6 +50,9 @@ struct ProviderUsageSections: View {
             priorities: group.members.reduce(into: [:]) { result, provider in
                 result[provider.id] = priority(for: provider)
             },
+            renewals: group.members.reduce(into: [:]) { result, provider in
+                result[provider.id] = store.subscriptionRenewal(for: provider)
+            },
             settings: settings
         )
     }
@@ -69,7 +72,9 @@ struct ProviderUsageSections: View {
                 let usage = store.state(for: provider.id).usage
                 // Two limits per row, or three in one row.
                 let count = usage?.windows.count ?? 1
-                let lines = (count == 3 ? 1 : max(1, (count + 1) / 2)) + (usage?.balance != nil ? 1 : 0)
+                let now = Date()
+                let hasCredits = usage?.resetCreditExpirations.contains { $0.map { $0 > now } ?? true } ?? false
+                let lines = (count == 3 ? 1 : max(1, (count + 1) / 2)) + (usage?.balance != nil ? 1 : 0) + (hasCredits ? 1 : 0)
                 return total + lines + (group.members.count > 1 ? 1 : 0)
             }
             let target = heights[0] <= heights[1] ? 0 : 1
@@ -86,6 +91,7 @@ struct ProviderModule: View {
     let group: ProviderGroup
     let states: [String: ProviderState]
     let priorities: [String: ProxyPriority]
+    let renewals: [String: SubscriptionRenewalInfo]
     @ObservedObject var settings: SettingsStore
     @Environment(\.openURL) private var openURL
 
@@ -108,7 +114,7 @@ struct ProviderModule: View {
             HStack(alignment: .center, spacing: 8) {
                 ProviderBadge(provider: provider, size: 20)
                 VStack(alignment: .leading, spacing: 1) {
-                    title(provider.displayName, url: provider.dashboardURL)
+                    title(provider.displayName, url: provider.dashboardURL, renewalText: renewalText(for: provider))
                     if let codex = provider as? CodexProvider,
                        !codex.isPrimary,
                        let email = codex.accountEmail {
@@ -158,6 +164,7 @@ struct ProviderModule: View {
                     state: state(for: provider),
                     plan: sharedPlan == nil ? state(for: provider).usage?.planName : nil,
                     priority: priorities[provider.id],
+                    renewalText: renewalText(for: provider),
                     settings: settings
                 )
             }
@@ -182,10 +189,14 @@ struct ProviderModule: View {
         states[provider.id] ?? .loading
     }
 
+    private func renewalText(for provider: any UsageProvider) -> String? {
+        SubscriptionRenewalInfo.hoverText(auto: renewals[provider.id], manual: settings.renewal(for: provider.id))
+    }
+
     /// The provider name. With a dashboard it is a plain button rather than a
     /// Link, so it reads as a title instead of an accent-colored link.
     @ViewBuilder
-    private func title(_ name: String, url: URL?) -> some View {
+    private func title(_ name: String, url: URL?, renewalText: String? = nil) -> some View {
         let text = Text(name)
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(.primary)
@@ -194,9 +205,9 @@ struct ProviderModule: View {
             Button { openURL(url) } label: { text }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isLink)
-                .help(url.host() ?? url.absoluteString)
+                .modifier(RenewalHover(text: renewalText, fallback: url.host() ?? url.absoluteString))
         } else {
-            text
+            text.modifier(RenewalHover(text: renewalText))
         }
     }
 }
@@ -210,6 +221,7 @@ private struct AccountBlock: View {
     /// Shown only when the group's accounts have different plans.
     let plan: String?
     let priority: ProxyPriority?
+    let renewalText: String?
     @ObservedObject var settings: SettingsStore
 
     var body: some View {
@@ -220,6 +232,7 @@ private struct AccountBlock: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(1)
+                    .modifier(RenewalHover(text: renewalText))
                 if let plan {
                     InfoChip(text: plan)
                 }
@@ -240,6 +253,23 @@ private struct AccountBlock: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(provider.displayName)
         .modifier(OptionalAccessibilityValue(value: state.sectionAccessibilityValue))
+    }
+}
+
+private struct RenewalHover: ViewModifier {
+    let text: String?
+    var fallback: String? = nil
+
+    func body(content: Content) -> some View {
+        if let text {
+            content
+                .help(text)
+                .accessibilityHint(text)
+        } else if let fallback {
+            content.help(fallback)
+        } else {
+            content
+        }
     }
 }
 
@@ -378,8 +408,18 @@ struct UsageMetersView: View {
     static let asOfThreshold: TimeInterval = 6 * 60
 
     var body: some View {
+        if usage.resetCreditExpirations.isEmpty {
+            content(credits: nil)
+        } else {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                content(credits: ResetCreditText(expirations: usage.resetCreditExpirations, now: context.date))
+            }
+        }
+    }
+
+    private func content(credits: ResetCreditText?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if usage.windows.isEmpty && usage.balance == nil && usage.apiUsage == nil {
+            if usage.windows.isEmpty && usage.balance == nil && usage.apiUsage == nil && credits == nil {
                 Text(usage.note ?? L("No usage data"))
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -391,6 +431,37 @@ struct UsageMetersView: View {
                 APIUsageRows(summary: apiUsage)
             } else if let balance = usage.balance {
                 BalanceRow(providerName: providerName, balance: balance, settings: settings)
+            }
+            if let credits {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(L("Banked resets:")).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        ForEach(credits.items.indices, id: \.self) { index in
+                            if index > 0 {
+                                Text(verbatim: " · ")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            let item = credits.items[index]
+                            if let tint = item.severity.textColor {
+                                Text(item.label)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(tint)
+                            } else {
+                                Text(item.label)
+                                    .font(.system(size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .lineLimit(1)
+                }
+                .help(credits.exactDates)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L("Banked resets:"))
+                .accessibilityValue(credits.exactDates)
             }
             if let asOf = usage.asOf, Date().timeIntervalSince(asOf) > Self.asOfThreshold {
                 Text(usage.apiUsage == nil
@@ -499,6 +570,38 @@ private struct APIUsageRows: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(label)
         .accessibilityValue(value)
+    }
+}
+
+struct ResetCreditText {
+    struct Item: Equatable {
+        let label: String
+        let severity: UsageMeterSeverity
+    }
+
+    static let warningThreshold: TimeInterval = 10 * 24 * 3600
+    static let criticalThreshold: TimeInterval = 72 * 3600
+
+    let items: [Item]
+    let durations: String
+    let exactDates: String
+
+    init?(expirations: [Date?], now: Date) {
+        let dated = expirations.compactMap { $0 }.filter { $0 > now }.sorted()
+        let dates: [Date?] = dated + expirations.filter { $0 == nil }
+        guard !dates.isEmpty else { return nil }
+        var entries = dates.prefix(4).map { date -> Item in
+            guard let date else { return Item(label: L("No expiry"), severity: .normal) }
+            let remaining = date.timeIntervalSince(now)
+            let severity: UsageMeterSeverity = remaining < Self.criticalThreshold
+                ? .critical
+                : (remaining < Self.warningThreshold ? .warning : .normal)
+            return Item(label: UsageWindow.shortDuration(until: date, now: now), severity: severity)
+        }
+        if dates.count > 4 { entries.append(Item(label: "+\(dates.count - 4)", severity: .normal)) }
+        items = entries
+        durations = entries.map(\.label).joined(separator: " · ")
+        exactDates = dates.map { $0?.formatted(date: .complete, time: .standard) ?? L("No expiry") }.joined(separator: "\n")
     }
 }
 

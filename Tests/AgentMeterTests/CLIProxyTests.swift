@@ -13,6 +13,9 @@ private final class MockCLIProxyServer {
     var planStatus: Int?
     /// Overrides the status of Anthropic's usage answer, through the proxy or direct.
     var claudeUsageStatus: Int?
+    var extendedUsageStatus: Int?
+    var codexDetailsStatus = 200
+    private(set) var directRequests: [URLRequest] = []
     /// Headers of every upstream answer the proxy passes on.
     var upstreamHeader: [String: [String]] = [:]
     /// `quota` of the Main@Example.com Claude login, as JSON; empty for none.
@@ -31,6 +34,9 @@ private final class MockCLIProxyServer {
         upstreamStatus = 200
         planStatus = nil
         claudeUsageStatus = nil
+        extendedUsageStatus = nil
+        codexDetailsStatus = 200
+        directRequests = []
         upstreamHeader = [:]
         mainQuota = ""
         claudeUsageBody = nil
@@ -105,8 +111,15 @@ private final class MockCLIProxyServer {
                 status = planStatus ?? status
                 upstream = #"{"currentTier":{"id":"standard-tier"},"cloudaicompanionProject":"proj-gem"}"#
             } else if url.contains("api.anthropic.com") {
-                status = claudeUsageStatus ?? status
+                let extended = url == ClaudeProvider.usageURL.absoluteString
+                status = (extended ? extendedUsageStatus : nil) ?? claudeUsageStatus ?? status
                 upstream = claudeUsageBody ?? #"{"five_hour":{"utilization":42.0}}"#
+            } else if url.contains("/backend-api/subscriptions?") {
+                status = codexDetailsStatus
+                upstream = #"{"entitlement":{"renews_at":"2026-12-25T02:11:57+00:00","billing_period":"monthly"}}"#
+            } else if url.contains("/wham/rate-limit-reset-credits") {
+                status = codexDetailsStatus
+                upstream = #"{"credits":[{"status":"available","expires_at":null}]}"#
             } else if url.contains("wham/usage") {
                 upstream = """
                 {"plan_type":"plus","rate_limit":{"allowed":true,"limit_reached":false,
@@ -134,7 +147,9 @@ private final class MockCLIProxyServer {
             let wrapped: [String: Any] = ["status_code": status, "header": upstreamHeader, "body": upstream]
             return (200, try! JSONSerialization.data(withJSONObject: wrapped))
         case "/api/oauth/usage":
-            if let claudeUsageStatus, claudeUsageStatus != 200 {
+            directRequests.append(request)
+            let extended = request.url == ClaudeProvider.usageURL
+            if let claudeUsageStatus = (extended ? extendedUsageStatus : nil) ?? claudeUsageStatus, claudeUsageStatus != 200 {
                 return (claudeUsageStatus, Data((claudeUsageBody ?? "{}").utf8))
             }
             return (200, Data((claudeUsageBody ?? #"{"five_hour":{"utilization":7.0}}"#).utf8))
@@ -274,7 +289,7 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(urls, [ClaudeProvider.profileURL.absoluteString, ClaudeProvider.usageURL.absoluteString])
         let call = try XCTUnwrap(MockCLIProxyURLProtocol.server.lastAPICall())
         XCTAssertEqual(call["auth_index"] as? String, "idx-main")
-        XCTAssertEqual(call["url"] as? String, "https://api.anthropic.com/api/oauth/usage")
+        XCTAssertEqual(call["url"] as? String, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1")
         let header = try XCTUnwrap(call["header"] as? [String: String])
         XCTAssertEqual(header["Authorization"], "Bearer $TOKEN$", "The token must stay on the proxy")
         XCTAssertEqual(header["anthropic-beta"], ClaudeProvider.betaHeader)
@@ -840,6 +855,35 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), ["GET api.anthropic.com/api/oauth/usage"])
     }
 
+    func testExtendedUsageRetriesPlainWithTheLegacyUserAgentLocallyAndThroughProxy() async throws {
+        let mock = MockCLIProxyURLProtocol.server
+        for code in [400, 403] {
+            mock.reset()
+            mock.extendedUsageStatus = code
+            let local = try makeProvider(expiresAt: Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000,
+                                         config: nil)
+            let localUsage = try await local.fetch()
+            XCTAssertEqual(localUsage.windows.first?.usedPercent, 7)
+            let urls = [ClaudeProvider.usageURL, ClaudeProvider.plainUsageURL]
+            let version = ClaudeProvider.detectedCLIVersion
+            let agents = ["claude-cli/\(version) (external, cli)", "claude-code/\(version)"]
+            XCTAssertEqual(mock.directRequests.compactMap(\.url), urls)
+            XCTAssertEqual(mock.directRequests.compactMap { $0.value(forHTTPHeaderField: "User-Agent") }, agents)
+
+            let proxy = proxyRow(CLIProxyLoginKey(kind: .claude, email: "main@example.com"))
+            let proxyUsage = try await proxy.fetch()
+            XCTAssertEqual(proxyUsage.windows.first?.usedPercent, 42)
+            let calls = mock.apiCalls().filter { ($0["url"] as? String)?.contains("/oauth/usage") == true }
+            XCTAssertEqual(calls.compactMap { $0["url"] as? String }, urls.map(\.absoluteString))
+            XCTAssertEqual(calls.compactMap { ($0["header"] as? [String: String])?["User-Agent"] }, agents)
+        }
+        for code in [400, 403] {
+            XCTAssertFalse(ClaudeProvider.retryPlainUsage(status: code, body: Data("missing user:profile".utf8)))
+            XCTAssertFalse(ClaudeProvider.retryPlainUsage(status: code, body: Data(Self.refusal.utf8)))
+        }
+        XCTAssertFalse(ClaudeProvider.retryPlainUsage(status: 429, body: Data()))
+    }
+
     func testOtherForbiddenAnswersDoNotWait() async throws {
         MockCLIProxyURLProtocol.server.claudeUsageStatus = 403
         MockCLIProxyURLProtocol.server.claudeUsageBody = "<html>Forbidden</html>"
@@ -853,7 +897,7 @@ final class CLIProxyTests: XCTestCase {
                 XCTAssertEqual(code, 403)
             }
         }
-        XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog().count, 2, "Not Anthropic's refusal, so no wait")
+        XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog().count, 4, "Each refresh tries extended usage and falls back to plain usage")
     }
 
     func testAnAccountsRowsShareOneUsageRequest() async throws {
@@ -1119,7 +1163,7 @@ final class CLIProxyTests: XCTestCase {
         let usage = try await proxyRow(team).fetch()
 
         XCTAssertEqual(usage.windows.count, 2)
-        let call = try XCTUnwrap(MockCLIProxyURLProtocol.server.lastAPICall())
+        let call = try XCTUnwrap(MockCLIProxyURLProtocol.server.apiCall(to: CLIProxyClient.codexUsageURL))
         XCTAssertEqual(call["auth_index"] as? String, "idx-codex-team")
         XCTAssertEqual((call["header"] as? [String: String])?["Chatgpt-Account-Id"], "acct-team")
     }
@@ -1137,13 +1181,80 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(usage.accountEmail, "main@example.com")
         XCTAssertEqual(provider.displayName, "Codex — MAIN@example.com")
         XCTAssertEqual(provider.shortCode, "CxM")
-        let call = try XCTUnwrap(MockCLIProxyURLProtocol.server.lastAPICall())
+        let call = try XCTUnwrap(MockCLIProxyURLProtocol.server.apiCall(to: CLIProxyClient.codexUsageURL))
         XCTAssertEqual(call["auth_index"] as? String, "idx-codex")
         XCTAssertEqual(call["url"] as? String, CLIProxyClient.codexUsageURL)
         let header = try XCTUnwrap(call["header"] as? [String: String])
         XCTAssertEqual(header["Authorization"], "Bearer $TOKEN$", "The token must stay on the proxy")
         XCTAssertEqual(header["Chatgpt-Account-Id"], "acct-123")
         XCTAssertNil(call["data"], "A GET sends no body")
+    }
+
+    func testCodexDetailsUseWorkspaceHeadersAndIndependentRefreshIntervals() async throws {
+        let mock = MockCLIProxyURLProtocol.server
+        let account = CLIProxyClient.Account(kind: .codex, authIndex: "details", email: "e@example.com",
+                                             disabled: false, chatgptAccountID: "a/b &c")
+        let client = CLIProxyClient(config: config, session: session)
+        let renewalCache = CLIProxyLookupCache<SubscriptionRenewalInfo>()
+        let creditCache = CLIProxyLookupCache<[Date?]>(maxAge: 900)
+        let renewal = await client.codexRenewal(account, cache: renewalCache)
+        XCTAssertEqual(renewal?.billingPeriod, "monthly")
+        _ = await client.codexRenewal(account, cache: renewalCache)
+        let credits = await client.codexResetCredits(account, forceRefresh: false, cache: creditCache)
+        XCTAssertEqual(credits, [nil])
+        _ = await client.codexResetCredits(account, forceRefresh: false, cache: creditCache)
+        _ = await client.codexResetCredits(account, forceRefresh: true, cache: creditCache)
+        let calls = mock.apiCalls()
+        XCTAssertEqual(calls.count, 3)
+        let url = try XCTUnwrap(calls[0]["url"] as? String)
+        XCTAssertEqual(URLComponents(string: url)?.queryItems, [.init(name: "account_id", value: account.chatgptAccountID)])
+        for call in calls {
+            let headers = try XCTUnwrap(call["header"] as? [String: String])
+            XCTAssertEqual(headers["Chatgpt-Account-Id"], account.chatgptAccountID)
+            XCTAssertEqual(headers["Accept"], "application/json")
+            XCTAssertEqual(headers["User-Agent"], CLIProxyClient.codexUserAgent)
+            XCTAssertEqual(headers["Authorization"], "Bearer $TOKEN$")
+        }
+        let headers = try XCTUnwrap(calls[1]["header"] as? [String: String])
+        XCTAssertEqual(headers["OpenAI-Beta"], "codex-1")
+        XCTAssertEqual(headers["originator"], "Codex Desktop")
+    }
+
+    func testCodexOptionalEndpointFailuresKeepUsage() async throws {
+        MockCLIProxyURLProtocol.server.codexDetailsStatus = 500
+        let account = CLIProxyClient.Account(kind: .codex, authIndex: "a", email: "e@example.com",
+                                             disabled: false, chatgptAccountID: UUID().uuidString)
+        let usage = try await CLIProxyAccountProvider.usage(for: account, client: .init(config: config, session: session),
+                                                            now: Date())
+        XCTAssertNil(usage.subscriptionRenewal)
+        XCTAssertTrue(usage.resetCreditExpirations.isEmpty)
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [12, 40])
+    }
+
+    @MainActor
+    func testHiddenCodexProxySuppliesRenewalToItsLocalWorkspace() async throws {
+        let suite = "CLIProxyTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let id = "acct-team"
+        let local = LocalAccountStub(id: "codex", email: "main@example.com", planName: "Team")
+        settings.localAccountEmails[local.id] = "main@example.com"
+        let account = CLIProxyClient.Account(kind: .codex, authIndex: "a", email: "main@example.com",
+                                             disabled: false, chatgptAccountID: id, planType: "team")
+        var proxy = proxyRow(CLIProxyLoginKey(account: account))
+        let isolated = CLIProxyConfig(baseURL: URL(string: "http://local-proxy.test:8317")!,
+                                      managementKey: config.managementKey, claudeEmails: [:])
+        proxy.proxyConfig = { isolated }
+        let store = UsageStore(settings: settings, providers: [local, proxy])
+        let deadline = Date().addingTimeInterval(3)
+        while store.subscriptionRenewal(for: local) == nil {
+            guard Date() < deadline else { return XCTFail("Missing local renewal") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(store.visibleProviders.map(\.id), ["codex"])
+        XCTAssertEqual(store.subscriptionRenewal(for: local)?.billingPeriod, "monthly")
+        XCTAssertEqual(MockCLIProxyURLProtocol.server.apiCalls().count, 1)
     }
 
     func testCodexBlockedWindowWithoutPercentCountsAsFull() throws {
@@ -1324,19 +1435,19 @@ final class CLIProxyTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let calls = LookupCounter()
 
-        let first = await cache.plan(for: "k", now: start) { await calls.answer("pro") }
-        let reused = await cache.plan(for: "k", now: start.addingTimeInterval(3600)) { await calls.answer("max") }
+        let first = await cache.value(for: "k", now: start) { await calls.answer("pro") }
+        let reused = await cache.value(for: "k", now: start.addingTimeInterval(3600)) { await calls.answer("max") }
         XCTAssertEqual(first, "pro")
         XCTAssertEqual(reused, "pro")
         let lookups = await calls.count
         XCTAssertEqual(lookups, 1)
 
-        let afterAge = start.addingTimeInterval(CLIProxyPlanCache.maxAge + 1)
-        let failed = await cache.plan(for: "k", now: afterAge) { await calls.answer(nil) }
+        let afterAge = start.addingTimeInterval(6 * 3600 + 1)
+        let failed = await cache.value(for: "k", now: afterAge) { await calls.answer(nil) }
         XCTAssertEqual(failed, "pro", "A failed lookup keeps the last known plan")
-        let soon = await cache.plan(for: "k", now: afterAge.addingTimeInterval(60)) { await calls.answer("max") }
+        let soon = await cache.value(for: "k", now: afterAge.addingTimeInterval(60)) { await calls.answer("max") }
         XCTAssertEqual(soon, "pro", "No new lookup before the retry time")
-        let retried = await cache.plan(for: "k", now: afterAge.addingTimeInterval(CLIProxyPlanCache.retryAfter + 1)) {
+        let retried = await cache.value(for: "k", now: afterAge.addingTimeInterval(CLIProxyPlanCache.retryAfter + 1)) {
             await calls.answer("max")
         }
         XCTAssertEqual(retried, "max")
@@ -1348,7 +1459,7 @@ final class CLIProxyTests: XCTestCase {
         let cache = CLIProxyPlanCache()
         let calls = LookupCounter()
         let caller = Task {
-            await cache.plan(for: "k") {
+            await cache.value(for: "k") {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 return await calls.answer("pro")
             }
@@ -1356,7 +1467,7 @@ final class CLIProxyTests: XCTestCase {
         caller.cancel()
         _ = await caller.value
 
-        let plan = await cache.plan(for: "k") { await calls.answer("max") }
+        let plan = await cache.value(for: "k") { await calls.answer("max") }
         XCTAssertEqual(plan, "pro", "A failed usage request must not throw away the plan")
         let lookups = await calls.count
         XCTAssertEqual(lookups, 1)
@@ -1513,6 +1624,7 @@ final class CLIProxyTests: XCTestCase {
 private struct LocalAccountStub: UsageProvider {
     let id: String
     let email: String?
+    var planName: String? = nil
     var delay: TimeInterval = 0
     var displayName: String { "Codex" }
     var shortCode: String { "Cx" }
@@ -1520,7 +1632,7 @@ private struct LocalAccountStub: UsageProvider {
 
     func fetch() async throws -> ProviderUsage {
         if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
-        return ProviderUsage(planName: nil, windows: [], asOf: Date(), accountEmail: email)
+        return ProviderUsage(planName: planName, windows: [], asOf: Date(), accountEmail: email)
     }
 }
 

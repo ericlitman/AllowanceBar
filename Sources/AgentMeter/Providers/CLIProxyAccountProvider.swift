@@ -127,6 +127,14 @@ struct CLIProxyAccountProvider: UsageProvider {
         }
     }
 
+    func codexRenewal() async -> SubscriptionRenewalInfo? {
+        guard login.kind == .codex, let config = proxyConfig() else { return nil }
+        let client = CLIProxyClient(config: config, session: session)
+        guard let accounts = try? await client.logins(cache: accountCache),
+              let account = accounts.first(where: { !$0.disabled && login.matches($0) }) else { return nil }
+        return await client.codexRenewal(account)
+    }
+
     func fetch() async throws -> ProviderUsage {
         try await fetch(forceRefresh: false)
     }
@@ -201,8 +209,12 @@ struct CLIProxyAccountProvider: UsageProvider {
                 usage = fromHeaders
             }
         case .codex:
+            async let renewal = client.codexRenewal(account)
+            async let credits = client.codexResetCredits(account, forceRefresh: forceRefresh)
             let data = try await client.codexUsage(account)
             usage = try codexUsage(from: data, fallbackPlan: account.planType, now: now)
+            usage.subscriptionRenewal = await renewal
+            usage.resetCreditExpirations = await credits
         case .antigravity:
             async let plan = client.plan(for: account, cache: planCache)
             let data = try await client.antigravityUsage(account)
@@ -356,49 +368,48 @@ struct CLIProxyAccountProvider: UsageProvider {
     }
 }
 
-/// Keeps each proxy row's last answer for a short while, so a 30-second
-/// refresh interval doesn't send every login's usage request to its provider
-/// twice a minute. An explicit refresh skips it.
-/// Remembers each proxy login's plan for hours: plans rarely change, and
-/// each lookup is one more request through the proxy. A failed lookup keeps
-/// the last known plan and is tried again sooner.
-actor CLIProxyPlanCache {
-    static let shared = CLIProxyPlanCache()
-    static let maxAge: TimeInterval = 6 * 3600
-    static let retryAfter: TimeInterval = 15 * 60
+typealias CLIProxyPlanCache = CLIProxyLookupCache<String>
+
+actor CLIProxyLookupCache<Value: Sendable> {
+    private let maxAge: TimeInterval
+    private let keepsLastValueOnFailure: Bool
+    static var retryAfter: TimeInterval { 15 * 60 }
+
+    init(maxAge: TimeInterval = 6 * 3600, keepsLastValueOnFailure: Bool = true) {
+        self.maxAge = maxAge
+        self.keepsLastValueOnFailure = keepsLastValueOnFailure
+    }
 
     private struct Entry {
-        let plan: String?
+        let value: Value?
         let nextCheck: Date
     }
 
     private var entries: [String: Entry] = [:]
-    private var running: [String: Task<String?, Never>] = [:]
+    private var running: [String: Task<Value?, Never>] = [:]
 
-    /// `recheck` asks again even when the plan is still fresh.
-    func plan(
+    func value(
         for key: String,
         now: Date = Date(),
         recheck: Bool = false,
-        lookup: @escaping @Sendable () async -> String?
-    ) async -> String? {
-        if !recheck, let entry = entries[key], now < entry.nextCheck { return entry.plan }
-        if let task = running[key] {
-            let fresh = await task.value
-            return fresh ?? entries[key]?.plan
-        }
-        // Not tied to the caller: when a failed usage request ends the
-        // caller, the answer already on its way is still kept, so the next
-        // refresh doesn't ask again. Callers asking meanwhile share it.
+        lookup: @escaping @Sendable () async -> Value?
+    ) async -> Value? {
+        if !recheck, let entry = entries[key], now < entry.nextCheck { return entry.value }
+        let previous = keepsLastValueOnFailure ? entries[key]?.value : nil
+        if let task = running[key] { return await task.value ?? previous }
         let task = Task { await lookup() }
         running[key] = task
         let fresh = await task.value
         running[key] = nil
-        let plan = fresh ?? entries[key]?.plan
-        let wait = fresh == nil ? Self.retryAfter : Self.maxAge
-        entries[key] = Entry(plan: plan, nextCheck: now.addingTimeInterval(wait))
-        return plan
+        let value = fresh ?? previous
+        let wait = fresh == nil ? Self.retryAfter : maxAge
+        entries[key] = Entry(value: value, nextCheck: now.addingTimeInterval(wait))
+        return value
     }
+}
+
+extension CLIProxyLookupCache where Value == String {
+    static let shared = CLIProxyPlanCache()
 }
 
 actor CLIProxyUsageCache {

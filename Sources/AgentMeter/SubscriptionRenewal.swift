@@ -64,3 +64,55 @@ extension SubscriptionRenewal {
         return calendar.date(from: components)
     }
 }
+
+extension SubscriptionRenewalInfo: Decodable {
+    private enum Keys: String, CodingKey {
+        case entitlement, has_active_subscription, renews_at, expires_at, cancels_at, billing_period
+        case active_until, will_renew
+    }
+
+    init(from decoder: Decoder) throws {
+        let top = try decoder.container(keyedBy: Keys.self)
+        func date(_ fields: KeyedDecodingContainer<Keys>, _ key: Keys) -> Date? {
+            if let raw = try? fields.decode(String.self, forKey: key) {
+                return ISO8601DateFormatter.flexible.date(from: raw) ?? ISO8601DateFormatter.plain.date(from: raw)
+            }
+            return (try? fields.decode(Double.self, forKey: key)).map(Date.init(timeIntervalSince1970:))
+        }
+        if let details = try? top.nestedContainer(keyedBy: Keys.self, forKey: .entitlement) {
+            if (try? details.decode(Bool.self, forKey: .has_active_subscription)) == false { return }
+            renewsAt = date(details, .renews_at)
+            expiresAt = date(details, .expires_at)
+            cancelsAt = date(details, .cancels_at)
+            billingPeriod = try? details.decode(String.self, forKey: .billing_period)
+        }
+        if renewsAt == nil && expiresAt == nil && cancelsAt == nil {
+            guard let until = date(top, .active_until) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                        debugDescription: "Missing subscription dates"))
+            }
+            expiresAt = until
+            if (try? top.decode(Bool.self, forKey: .will_renew)) == true { renewsAt = until }
+        }
+    }
+}
+
+extension SubscriptionRenewalInfo {
+    static func hoverText(auto: Self?, manual: SubscriptionRenewal?, now: Date = .now) -> String? {
+        func label(_ format: String, _ date: Date) -> String {
+            String(format: format, date.formatted(date: .abbreviated, time: .omitted))
+        }
+        if let date = auto?.cancelsAt { return label(L("Cancels %@"), date) }
+        if let date = auto?.renewsAt {
+            let period: String?
+            switch auto?.billingPeriod?.lowercased() {
+            case "monthly": period = L("Monthly")
+            case "annual", "annually", "yearly": period = L("Yearly")
+            default: period = auto?.billingPeriod
+            }
+            return [label(L("Renews %@"), date), period].compactMap { $0 }.joined(separator: " · ")
+        }
+        if let date = auto?.expiresAt { return label(L("Expires %@"), date) }
+        return manual.map { label(L("Renews %@"), $0.nextRenewal(after: now)) }
+    }
+}
