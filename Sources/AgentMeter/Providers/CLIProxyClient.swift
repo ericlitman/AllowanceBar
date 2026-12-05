@@ -157,6 +157,9 @@ struct CLIProxyClient: Sendable {
         let priority: Int
         /// Claude: the limits the proxy saw on this login's last message.
         let claudeQuota: ClaudeProxyQuota?
+        /// Antigravity: a tokenless `agy-pool` login, whose quota the proxy
+        /// serves itself instead of relaying a request to Google.
+        let isAgyPool: Bool
 
         init(
             kind: CLIProxyLoginKind = .claude,
@@ -167,7 +170,8 @@ struct CLIProxyClient: Sendable {
             projectID: String? = nil,
             planType: String? = nil,
             priority: Int = 0,
-            claudeQuota: ClaudeProxyQuota? = nil
+            claudeQuota: ClaudeProxyQuota? = nil,
+            isAgyPool: Bool = false
         ) {
             self.kind = kind
             self.authIndex = authIndex
@@ -178,6 +182,7 @@ struct CLIProxyClient: Sendable {
             self.planType = planType
             self.priority = priority
             self.claudeQuota = claudeQuota
+            self.isAgyPool = isAgyPool
         }
     }
 
@@ -218,7 +223,8 @@ struct CLIProxyClient: Sendable {
                 priority: file.priority?.value ?? 0,
                 claudeQuota: kind == .claude ? file.quota.flatMap {
                     ClaudeProxyQuota(signals: $0.signals ?? [:], observedAt: $0.observedAt)
-                } : nil
+                } : nil,
+                isAgyPool: CLIProxyLoginKind.normalized(file.provider ?? file.type) == "agy-pool"
             )
         }
     }
@@ -286,6 +292,14 @@ struct CLIProxyClient: Sendable {
     static let antigravityCodeAssistBody = #"{"metadata":{"ideType":"ANTIGRAVITY"}}"#
 
     func antigravityUsage(_ account: Account) async throws -> Data {
+        if account.isAgyPool {
+            return try await managementRequest(
+                apiVersion: "v8",
+                path: "plugins/agy-pool/quota",
+                method: "POST",
+                body: try JSONSerialization.data(withJSONObject: ["auth_index": account.authIndex])
+            )
+        }
         guard let project = account.projectID else { throw CLIProxyError.missingProject }
         let body = try JSONSerialization.data(withJSONObject: ["project": project])
         var lastError: Error = CLIProxyError.badResponse
@@ -328,7 +342,7 @@ struct CLIProxyClient: Sendable {
     /// every few hours (`CLIProxyPlanCache`). Callers run it next to the
     /// usage request, so a slow answer never holds up the limits for long.
     func plan(for account: Account, cache: CLIProxyPlanCache = .shared, recheck: Bool = false) async -> String? {
-        guard account.kind != .codex else { return nil }
+        guard account.kind != .codex, !account.isAgyPool else { return nil }
         let key = [config.identity, account.kind.rawValue, account.email.lowercased(), account.projectID ?? ""]
             .joined(separator: "|")
         return await cache.plan(for: key, recheck: recheck) { await lookUpPlan(account) }
@@ -426,12 +440,13 @@ struct CLIProxyClient: Sendable {
     }
 
     private func managementRequest(
+        apiVersion: String = "v0",
         path: String,
         method: String,
         timeout: TimeInterval = 20,
         body: Data?
     ) async throws -> Data {
-        var request = URLRequest(url: config.baseURL.appendingPathComponent("v0/management/\(path)"))
+        var request = URLRequest(url: config.baseURL.appendingPathComponent("\(apiVersion)/management/\(path)"))
         request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("Bearer \(config.managementKey)", forHTTPHeaderField: "Authorization")
@@ -725,13 +740,17 @@ enum CLIProxyLoginKind: String, Codable, CaseIterable, Sendable {
     /// CLIProxyAPI's auth `type`/`provider`. Gemini CLI logins are
     /// "gemini-cli"; older auth files say "gemini".
     init?(authType: String?) {
-        switch authType?.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "_", with: "-") {
+        switch Self.normalized(authType) {
         case "claude": self = .claude
         case "codex": self = .codex
-        case "antigravity": self = .antigravity
+        case "antigravity", "agy-pool": self = .antigravity
         case "gemini-cli", "gemini": self = .gemini
         default: return nil
         }
+    }
+
+    static func normalized(_ authType: String?) -> String? {
+        authType?.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "_", with: "-")
     }
 
     /// The Allowance Bar provider these logins belong with.

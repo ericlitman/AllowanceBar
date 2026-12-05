@@ -21,6 +21,10 @@ private final class MockCLIProxyServer {
     var claudeUsageBody: String?
     /// Overrides the Claude profile, which names a Pro plan.
     var profileBody: String?
+    /// More `auth-files` entries, as JSON objects after a leading comma.
+    var extraAuthFiles = ""
+    /// Bodies of the proxy's own `agy-pool` quota requests.
+    private(set) var agyPoolQuotaBodies: [[String: Any]] = []
 
     func reset() {
         lock.lock()
@@ -35,6 +39,8 @@ private final class MockCLIProxyServer {
         mainQuota = ""
         claudeUsageBody = nil
         profileBody = nil
+        extraAuthFiles = ""
+        agyPoolQuotaBodies = []
     }
 
     func requestLog() -> [String] {
@@ -66,7 +72,7 @@ private final class MockCLIProxyServer {
         defer { lock.unlock() }
         let path = request.url?.path ?? ""
         log.append("\(request.httpMethod ?? "GET") \(request.url?.host ?? "")\(path)")
-        if path.hasPrefix("/v0/management/") {
+        if path.hasPrefix("/v0/management/") || path.hasPrefix("/v8/management/") {
             guard request.value(forHTTPHeaderField: "Authorization") == "Bearer mgmt-key" else {
                 return (401, Data(#"{"error":"invalid management key"}"#.utf8))
             }
@@ -84,7 +90,7 @@ private final class MockCLIProxyServer {
                "id_token":{"chatgpt_account_id":"acct-team","plan_type":"team"}},
               {"auth_index":7,"type":"antigravity","provider":"antigravity","email":"ag@example.com","project_id":"proj-ag"},
               {"auth_index":"idx-gem","type":"gemini-cli","provider":"gemini-cli","email":"gem@example.com","project_id":"proj-gem"},
-              {"auth_index":"idx-kimi","type":"kimi","provider":"kimi","email":"k@example.com","id_token":"not-an-object"}
+              {"auth_index":"idx-kimi","type":"kimi","provider":"kimi","email":"k@example.com","id_token":"not-an-object"}\(extraAuthFiles)
             ]}
             """.utf8))
         case "/v0/management/api-call":
@@ -133,6 +139,14 @@ private final class MockCLIProxyServer {
             }
             let wrapped: [String: Any] = ["status_code": status, "header": upstreamHeader, "body": upstream]
             return (200, try! JSONSerialization.data(withJSONObject: wrapped))
+        case "/v8/management/plugins/agy-pool/quota":
+            let body = request.httpBodyStreamData() ?? request.httpBody ?? Data()
+            agyPoolQuotaBodies.append((try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:])
+            return (200, Data("""
+            {"groups":[{"displayName":"Gemini Models","buckets":[
+              {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly",
+               "remainingFraction":0.6469,"resetTime":"2026-12-08T21:03:04Z"}]}]}
+            """.utf8))
         case "/api/oauth/usage":
             if let claudeUsageStatus, claudeUsageStatus != 200 {
                 return (claudeUsageStatus, Data((claudeUsageBody ?? "{}").utf8))
@@ -1178,6 +1192,59 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(calls.last?["auth_index"] as? String, "7")
         let data = try XCTUnwrap(calls.last?["data"] as? String)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: String], ["project": "proj-ag"])
+        XCTAssertTrue(MockCLIProxyURLProtocol.server.agyPoolQuotaBodies.isEmpty)
+    }
+
+    private static let agyPoolLogin = """
+    ,{"auth_index":"idx-pool","type":"agy-pool","provider":"agy-pool","email":"pool@example.com"}
+    """
+
+    func testAgyPoolLoginIsAnAntigravityLoginWithoutAProject() async throws {
+        MockCLIProxyURLProtocol.server.extraAuthFiles = Self.agyPoolLogin
+
+        let logins = try await CLIProxyClient(config: config, session: session).logins(cache: CLIProxyAccountCache())
+
+        let pool = try XCTUnwrap(logins.first { $0.authIndex == "idx-pool" })
+        XCTAssertEqual(pool.kind, .antigravity)
+        XCTAssertTrue(pool.isAgyPool)
+        XCTAssertNil(pool.projectID)
+        XCTAssertFalse(try XCTUnwrap(logins.first { $0.authIndex == "7" }).isAgyPool)
+        let id = CLIProxyLoginKey(account: pool).providerID
+        XCTAssertTrue(id.hasPrefix("antigravity:proxy-"))
+        XCTAssertEqual(id, CLIProxyLoginKey(kind: .antigravity, email: "pool@example.com").providerID)
+    }
+
+    func testAgyPoolLoginAsksTheProxyForItsQuotaAndNoPlan() async throws {
+        MockCLIProxyURLProtocol.server.extraAuthFiles = Self.agyPoolLogin
+        let provider = proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "pool@example.com"))
+
+        let usage = try await provider.fetch()
+
+        XCTAssertEqual(usage.windows.map(\.label), ["Gemini · \(L("Weekly limit"))"])
+        XCTAssertEqual(try XCTUnwrap(usage.windows.first?.usedPercent), 35.31, accuracy: 0.001)
+        XCTAssertNil(usage.planName)
+        XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), [
+            "GET proxy.test/v0/management/auth-files",
+            "POST proxy.test/v8/management/plugins/agy-pool/quota",
+        ])
+        XCTAssertEqual(MockCLIProxyURLProtocol.server.agyPoolQuotaBodies as? [[String: String]], [["auth_index": "idx-pool"]])
+        XCTAssertTrue(MockCLIProxyURLProtocol.server.apiCalls().isEmpty, "No api-call, so no loadCodeAssist either")
+    }
+
+    func testAntigravityQuotaKeepsEmptyAndFullBucketsAndMissingResets() throws {
+        let data = Data("""
+        {"groups":[{"displayName":"Gemini Models","buckets":[
+          {"window":"5h","remainingFraction":0},
+          {"window":"weekly","remainingFraction":1,"resetTime":"2026-12-08T21:03:04Z"}]}]}
+        """.utf8)
+
+        let usage = try CLIProxyAccountProvider.antigravityUsage(from: data, now: Date())
+
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [100, 0])
+        XCTAssertNil(usage.windows.first?.resetsAt)
+        XCTAssertNotNil(usage.windows.last?.resetsAt)
+        let empty = try CLIProxyAccountProvider.antigravityUsage(from: Data(#"{"groups":[]}"#.utf8), now: Date())
+        XCTAssertTrue(empty.windows.isEmpty)
     }
 
     func testGeminiLoginAsksForItsProjectsQuota() async throws {
