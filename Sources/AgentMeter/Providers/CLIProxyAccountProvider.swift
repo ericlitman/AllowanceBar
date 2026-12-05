@@ -331,7 +331,7 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     private static func number(_ value: Any?) -> Double? {
         switch value {
-        case let number as NSNumber where !(value is Bool): return number.doubleValue
+        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID(): return number.doubleValue
         case let string as String: return Double(string.trimmingCharacters(in: .whitespaces))
         default: return nil
         }
