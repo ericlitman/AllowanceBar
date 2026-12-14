@@ -151,10 +151,12 @@ announcement drafts, environment specifics) and complements this file.
   CLIProxyAPI fallback (`CLIProxyClient.swift`): when the local token is
   missing/expired (or gets 401) and a management key is saved (Keychain
   `cliproxy.managementKey`, address in defaults `cliProxyURL`), `GET
-  /v0/management/auth-files` lists logins (`auth_index`, `provider`, `email`,
-  `disabled`), then `POST /v0/management/api-call` with `auth_index` and
-  header `Authorization: Bearer $TOKEN$` — the proxy substitutes the token
-  and returns `{status_code, body}`, so no Claude token reaches the app.
+  /v8/management/credentials` lists logins. Only HTTP 404 falls back to
+  `GET /v0/management/auth-files`. Each account keeps its management version
+  for `POST /v8/management/requests/api-call` or `POST /v0/management/api-call`
+  with `auth_index` and header `Authorization: Bearer $TOKEN$`. The proxy
+  substitutes the token and returns `{status_code, body}`, so no Claude
+  token reaches the app.
   Login match: `cliProxyClaudeEmails[providerID]`, else
   `<config dir>/.claude.json` `oauthAccount.emailAddress`. Remote proxies need
   `management.allow-remote: true` (403 "remote management disabled"). Plain
@@ -184,7 +186,7 @@ announcement drafts, environment specifics) and complements this file.
   with this Mac's own token stay apart, so a proxy-only failure never
   reaches a row whose own login works.
 - **CLIProxyAPI rows** (v2.7.0, `CLIProxyAccountProvider.swift`): every
-  enabled `claude`/`codex`/`antigravity`/`gemini-cli` login in `auth-files`
+  enabled `claude`/`codex`/`antigravity`/`agy-pool`/`gemini-cli` login
   becomes a row with id `<base>:proxy-<12 hex of SHA-256(kind, email,
   gemini project, codex workspace id)>` (`CLIProxyLoginKey`; one email can
   have a personal and a team ChatGPT workspace), saved in defaults
@@ -192,7 +194,11 @@ announcement drafts, environment specifics) and complements this file.
   fetches (a slow proxy never delays other rows), rebuilds the rows when it
   changes, then fetches the new ones; injected provider lists (tests) never
   sync.
-  Requests, all via `api-call` with `$TOKEN$`: Codex `GET
+  Antigravity logins with `quota_plugin_id` use `GET
+  /v8/management/plugins/<id>/quota?auth_index=<index>` and take precedence
+  over native logins with the same email. Never ask Google for quota or a
+  plan for `agy-pool`, even when the plugin ID is missing.
+  Native requests use `api-call` with `$TOKEN$`. Codex `GET
   chatgpt.com/backend-api/wham/usage` (+ `Chatgpt-Account-Id` from the
   list's decoded `id_token` claims; `rate_limit.primary_window/
   secondary_window{used_percent, limit_window_seconds, reset_at s}`);
@@ -223,7 +229,7 @@ announcement drafts, environment specifics) and complements this file.
   known; never when several proxy logins fit one local account; remembered in defaults
   `cliProxyLocalAccountEmails` for the loading phase; a local error, or
   stale for over 10 min (`localFailureGrace`), shows the proxy row.
-  Proxy numbers first (`ClaudeProxyQuota`): `auth-files` carries each Claude
+  Proxy numbers first (`ClaudeProxyQuota`): the login list carries each Claude
   login's `quota{observed_at, signals}` — the `anthropic-ratelimit-unified-
   {5h,7d}-{utilization (0..1), reset (epoch s), status}` headers of its last
   proxied message, kept in the proxy's memory only (lost on restart; none
