@@ -119,17 +119,26 @@ actor CLIProxyAccountCache {
             if block?.identity == identity { block = nil }
             return accounts
         } catch {
-            // Failures are never shared with later refreshes.
             if entry?.task == task { entry = nil }
-            switch error as? CLIProxyError {
-            case .invalidKey?:
-                block = Block(identity: identity, error: .invalidKey, until: nil)
-            case .tooManyAttempts?:
-                block = Block(identity: identity, error: .tooManyAttempts, until: now.addingTimeInterval(Self.banWait))
-            default:
-                break
-            }
+            recordBlock(for: error, identity: identity, now: now)
             throw error
+        }
+    }
+
+    func recordFailure(_ error: Error, for config: CLIProxyConfig, now: Date = Date()) {
+        recordBlock(for: error, identity: config.identity, now: now)
+    }
+
+    private func recordBlock(for error: Error, identity: String, now: Date) {
+        switch error as? CLIProxyError {
+        case .invalidKey?:
+            if entry?.identity == identity { entry = nil }
+            block = Block(identity: identity, error: .invalidKey, until: nil)
+        case .tooManyAttempts?:
+            if entry?.identity == identity { entry = nil }
+            block = Block(identity: identity, error: .tooManyAttempts, until: now.addingTimeInterval(Self.banWait))
+        default:
+            break
         }
     }
 }
@@ -178,6 +187,10 @@ struct CLIProxyClient: Sendable {
 
         var hasEnabledAntigravityPlugin: Bool {
             !disabled && kind == .antigravity && quotaPluginID != nil
+        }
+
+        var quotaCacheDiscriminator: String {
+            requiresPluginQuota ? "plugin:\(quotaPluginID ?? "")" : "native"
         }
 
         init(
@@ -333,7 +346,12 @@ struct CLIProxyClient: Sendable {
             throw CLIProxyError.badResponse
         }
         components.percentEncodedPath += "/\(plugin)/quota"
-        components.percentEncodedQuery = "auth_index=\(index)"
+        let query = "auth_index=\(index)"
+        if let existing = components.percentEncodedQuery, !existing.isEmpty {
+            components.percentEncodedQuery = "\(existing)&\(query)"
+        } else {
+            components.percentEncodedQuery = query
+        }
         guard let url = components.url else { throw CLIProxyError.badResponse }
         return try await managementRequest(url: url, method: "GET")
     }

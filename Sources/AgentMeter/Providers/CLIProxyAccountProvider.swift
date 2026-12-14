@@ -83,7 +83,9 @@ struct CLIProxyLoginKey: Codable, Equatable, Hashable, Sendable {
 extension Array where Element == CLIProxyClient.Account {
     func preferredAccount(for login: CLIProxyLoginKey) -> Element? {
         let matches = filter { !$0.disabled && login.matches($0) }
-        return matches.first(where: \.hasEnabledAntigravityPlugin) ?? matches.first
+        return matches.first(where: \.hasEnabledAntigravityPlugin)
+            ?? matches.first { !$0.requiresPluginQuota }
+            ?? matches.first
     }
 }
 
@@ -141,24 +143,30 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     func fetch(forceRefresh: Bool) async throws -> ProviderUsage {
         guard let config = proxyConfig() else { throw CLIProxyError.notConfigured }
-        let cacheKey = config.identity + "|" + id
-        if !forceRefresh, let cached = await usageCache.usage(for: cacheKey) {
-            return cached
-        }
         let client = CLIProxyClient(config: config, session: session, claudeRateLimits: claudeRateLimits)
         let accounts = try await client.logins(force: false, cache: accountCache)
         guard let account = accounts.preferredAccount(for: login) else {
             throw CLIProxyError.loginRemoved
         }
-        let usage = try await Self.usage(
-            for: account,
-            client: client,
-            planCache: planCache,
-            modelLimits: modelLimits,
-            usageRequests: claudeUsageRequests,
-            forceRefresh: forceRefresh,
-            now: Date()
-        )
+        let cacheKey = config.identity + "|" + id + "|" + account.quotaCacheDiscriminator
+        if !forceRefresh, let cached = await usageCache.usage(for: cacheKey) {
+            return cached
+        }
+        let usage: ProviderUsage
+        do {
+            usage = try await Self.usage(
+                for: account,
+                client: client,
+                planCache: planCache,
+                modelLimits: modelLimits,
+                usageRequests: claudeUsageRequests,
+                forceRefresh: forceRefresh,
+                now: Date()
+            )
+        } catch {
+            await accountCache.recordFailure(error, for: config)
+            throw error
+        }
         await usageCache.store(usage, for: cacheKey)
         return usage
     }
