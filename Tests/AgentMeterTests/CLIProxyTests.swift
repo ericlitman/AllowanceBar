@@ -6,8 +6,8 @@ private final class MockCLIProxyServer {
     private let lock = NSLock()
     private var log: [String] = []
     private var apiCallBodies: [[String: Any]] = []
-    var authFilesStatus = 200
-    var authFilesBody = #"{"error":"remote management disabled"}"#
+    var responses: [String: (Int, String)] = [:]
+    var transportError: URLError?
     var upstreamStatus = 200
     /// Overrides `upstreamStatus` for plan lookups only.
     var planStatus: Int?
@@ -27,7 +27,8 @@ private final class MockCLIProxyServer {
         defer { lock.unlock() }
         log = []
         apiCallBodies = []
-        authFilesStatus = 200
+        responses = [:]
+        transportError = nil
         upstreamStatus = 200
         planStatus = nil
         claudeUsageStatus = nil
@@ -64,16 +65,17 @@ private final class MockCLIProxyServer {
     func respond(to request: URLRequest) -> (Int, Data) {
         lock.lock()
         defer { lock.unlock() }
-        let path = request.url?.path ?? ""
-        log.append("\(request.httpMethod ?? "GET") \(request.url?.host ?? "")\(path)")
-        if path.hasPrefix("/v0/management/") {
+        let path = request.url?.path(percentEncoded: true) ?? ""
+        let query = request.url?.query(percentEncoded: true).map { "?" + $0 } ?? ""
+        log.append("\(request.httpMethod ?? "GET") \(request.url?.host ?? "")\(path)\(query)")
+        if path.contains("/management/") {
             guard request.value(forHTTPHeaderField: "Authorization") == "Bearer mgmt-key" else {
                 return (401, Data(#"{"error":"invalid management key"}"#.utf8))
             }
         }
+        if let (status, body) = responses[path] { return (status, Data(body.utf8)) }
         switch path {
-        case "/v0/management/auth-files":
-            guard authFilesStatus == 200 else { return (authFilesStatus, Data(authFilesBody.utf8)) }
+        case "/v8/management/credentials", "/v0/management/auth-files":
             return (200, Data("""
             {"files":[
               {"auth_index":"idx-main","type":"claude","provider":"claude","email":"Main@Example.com","disabled":false\(mainQuota.isEmpty ? "" : ",\"quota\":" + mainQuota)},
@@ -87,7 +89,7 @@ private final class MockCLIProxyServer {
               {"auth_index":"idx-kimi","type":"kimi","provider":"kimi","email":"k@example.com","id_token":"not-an-object"}
             ]}
             """.utf8))
-        case "/v0/management/api-call":
+        case "/v8/management/requests/api-call", "/v0/management/api-call":
             let body = request.httpBodyStreamData() ?? request.httpBody ?? Data()
             let call = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
             apiCallBodies.append(call)
@@ -176,6 +178,10 @@ private final class MockCLIProxyURLProtocol: URLProtocol {
 
     override func startLoading() {
         let (statusCode, data) = Self.server.respond(to: request)
+        if let error = Self.server.transportError {
+            client?.urlProtocol(self, didFailWithError: error)
+            return
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
@@ -266,9 +272,9 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(usage.windows.map(\.usedPercent), [42])
         XCTAssertEqual(usage.planName, "Pro", "The login's profile, not the plan saved with the expired login")
         XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), [
-            "GET proxy.test/v0/management/auth-files",
-            "POST proxy.test/v0/management/api-call",
-            "POST proxy.test/v0/management/api-call",
+            "GET proxy.test/v8/management/credentials",
+            "POST proxy.test/v8/management/requests/api-call",
+            "POST proxy.test/v8/management/requests/api-call",
         ])
         let urls = MockCLIProxyURLProtocol.server.apiCalls().compactMap { $0["url"] as? String }
         XCTAssertEqual(urls, [ClaudeProvider.profileURL.absoluteString, ClaudeProvider.usageURL.absoluteString])
@@ -300,7 +306,7 @@ final class CLIProxyTests: XCTestCase {
 
         XCTAssertEqual(usage.windows.map(\.usedPercent), [7])
         XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), [
-            "GET proxy.test/v0/management/auth-files",
+            "GET proxy.test/v8/management/credentials",
             "GET api.anthropic.com/api/oauth/usage",
         ])
     }
@@ -373,7 +379,7 @@ final class CLIProxyTests: XCTestCase {
         XCTAssertEqual(usage.windows.map { $0.usedPercent.rounded() }, [56, 77])
         XCTAssertEqual(usage.planName, "Max", "Same account: Claude Code's saved plan")
         XCTAssertEqual(usage.accountEmail, "Main@Example.com")
-        XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), ["GET proxy.test/v0/management/auth-files"])
+        XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), ["GET proxy.test/v8/management/credentials"])
     }
 
     func testProxyRowAddsTheRememberedFableLimitToProxyNumbers() async throws {
@@ -592,7 +598,7 @@ final class CLIProxyTests: XCTestCase {
     }
 
     func testRemoteManagementDisabledIsExplained() async throws {
-        MockCLIProxyURLProtocol.server.authFilesStatus = 403
+        MockCLIProxyURLProtocol.server.responses["/v8/management/credentials"] = (403, #"{"error":"remote management disabled"}"#)
         let provider = try makeProvider(expiresAt: 1, config: config)
 
         do {
@@ -715,7 +721,7 @@ final class CLIProxyTests: XCTestCase {
         _ = try await main.fetch()
         _ = try await extra.fetch()
 
-        let lists = MockCLIProxyURLProtocol.server.requestLog().filter { $0.hasSuffix("/auth-files") }
+        let lists = MockCLIProxyURLProtocol.server.requestLog().filter { $0.hasSuffix("/credentials") }
         XCTAssertEqual(lists.count, 1)
     }
 
@@ -979,7 +985,7 @@ final class CLIProxyTests: XCTestCase {
             }
         }
         XCTAssertEqual(MockCLIProxyURLProtocol.server.requestLog(), [
-            "GET proxy.test/v0/management/auth-files",
+            "GET proxy.test/v8/management/credentials",
             "GET api.anthropic.com/api/oauth/usage",
         ], "The login list has no numbers, and Anthropic is asked once")
     }
@@ -1056,6 +1062,87 @@ final class CLIProxyTests: XCTestCase {
                 return XCTFail("Expected a retry time")
             }
             XCTAssertEqual(until.timeIntervalSince(now), used)
+        }
+    }
+
+    func testDiscoveryChoosesTheManagementVersionForAPICalls() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let client = CLIProxyClient(config: config, session: session)
+        for version in [CLIProxyClient.ManagementVersion.v8, .v0] {
+            server.reset()
+            if version == .v0 { server.responses["/v8/management/credentials"] = (404, "not found") }
+            let accounts = try await client.logins(cache: CLIProxyAccountCache())
+            let account = try XCTUnwrap(accounts.first { $0.kind == .codex })
+            XCTAssertTrue(accounts.allSatisfy { $0.managementVersion == version })
+
+            _ = try await client.codexUsage(account)
+
+            XCTAssertEqual(server.requestLog(), version == .v8 ? [
+                "GET proxy.test/v8/management/credentials",
+                "POST proxy.test/v8/management/requests/api-call",
+            ] : [
+                "GET proxy.test/v8/management/credentials",
+                "GET proxy.test/v0/management/auth-files",
+                "POST proxy.test/v0/management/api-call",
+            ])
+            XCTAssertEqual(server.lastAPICall()?["auth_index"] as? String, "idx-codex")
+        }
+    }
+
+    func testDiscoveryDoesNotRetryRejectedOrMalformedResponses() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let client = CLIProxyClient(config: config, session: session)
+        let failures: [(Int, String, CLIProxyError)] = [
+            (401, "{}", .invalidKey),
+            (403, "{}", .invalidKey),
+            (403, #"{"error":"IP banned"}"#, .tooManyAttempts),
+            (429, "{}", .tooManyAttempts),
+            (500, "{}", .httpStatus(500)),
+            (200, #"{"status_code":404}"#, .badResponse),
+            (200, "invalid", .badResponse),
+        ]
+        for (status, body, expected) in failures {
+            server.reset()
+            server.responses["/v8/management/credentials"] = (status, body)
+            do {
+                _ = try await client.logins(cache: CLIProxyAccountCache())
+                XCTFail("Expected \(expected)")
+            } catch let error as CLIProxyError {
+                XCTAssertEqual(error, expected)
+            }
+            XCTAssertEqual(server.requestLog(), ["GET proxy.test/v8/management/credentials"])
+        }
+    }
+
+    func testDiscoveryPreservesCancellationWithoutRetrying() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        server.transportError = URLError(.cancelled)
+        do {
+            _ = try await CLIProxyClient(config: config, session: session).logins(cache: CLIProxyAccountCache())
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(server.requestLog(), ["GET proxy.test/v8/management/credentials"])
+    }
+
+    func testAPICallDoesNotRetryOnManagementOrUpstream404() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        for outer in [true, false] {
+            server.reset()
+            if outer {
+                server.responses["/v8/management/requests/api-call"] = (404, "{}")
+            } else {
+                server.upstreamStatus = 404
+            }
+            do {
+                _ = try await proxyRow(CLIProxyLoginKey(kind: .codex, email: "main@example.com")).fetch()
+                XCTFail("Expected HTTP 404")
+            } catch let error as CLIProxyError {
+                XCTAssertEqual(error, outer ? .httpStatus(404) : .upstreamStatus(404))
+            }
+            XCTAssertEqual(server.requestLog(), [
+                "GET proxy.test/v8/management/credentials",
+                "POST proxy.test/v8/management/requests/api-call",
+            ])
         }
     }
 
@@ -1153,6 +1240,239 @@ final class CLIProxyTests: XCTestCase {
 
         XCTAssertEqual(usage.windows.map(\.usedPercent), [100])
         XCTAssertEqual(usage.planName, CodexPlan.displayName("pro"))
+    }
+
+    func testPooledQuotaEncodesPluginAndIndexUnderTheConfiguredBasePath() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let config = CLIProxyConfig(
+            baseURL: URL(string: "http://proxy.test:8317/edge/proxy")!,
+            managementKey: "mgmt-key",
+            claudeEmails: [:]
+        )
+        server.responses["/edge/proxy/v8/management/credentials"] = (200, """
+        {"files":[{"auth_index":"a+b/c?d&e=f% g","provider":"agy-pool","email":"ag@example.com",
+                   "quota_plugin_id":"  pool+v/1?x&y=z% ~._-  "}]}
+        """)
+        let path = "/edge/proxy/v8/management/plugins/pool%2Bv%2F1%3Fx%26y%3Dz%25%20~._-/quota"
+        server.responses[path] = (200, """
+        {"groups":[{"displayName":"Gemini Models","buckets":[
+          {"window":"5h","remainingFraction":0},{"window":"weekly","remainingFraction":1},
+          {"window":"daily","remainingFraction":true},{"window":"daily","remainingFraction":false}
+        ]}]}
+        """)
+        var row = proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com"))
+        row.proxyConfig = { config }
+
+        let usage = try await row.fetch()
+
+        XCTAssertEqual(usage.accountEmail, "ag@example.com")
+        XCTAssertNil(usage.planName)
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [100, 0])
+        XCTAssertEqual(usage.windows.map(\.duration), [5 * 3600, 7 * 24 * 3600])
+        XCTAssertEqual(server.requestLog(), [
+            "GET proxy.test/edge/proxy/v8/management/credentials",
+            "GET proxy.test\(path)?auth_index=a%2Bb%2Fc%3Fd%26e%3Df%25%20g",
+        ])
+        XCTAssertTrue(server.apiCalls().isEmpty)
+    }
+
+    func testOnlyPluginQuotaAllowsMissingGroups() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[{"auth_index":"idx","type":"antigravity","email":"ag@example.com",
+                   "project_id":"project","quota_plugin_id":"agy-pool"}]}
+        """)
+        server.responses["/v8/management/plugins/agy-pool/quota"] = (200, "{}")
+        let usage = try await proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")).fetch()
+
+        XCTAssertTrue(usage.windows.isEmpty)
+        XCTAssertNil(usage.planName)
+        XCTAssertEqual(server.requestLog(), [
+            "GET proxy.test/v8/management/credentials",
+            "GET proxy.test/v8/management/plugins/agy-pool/quota?auth_index=idx",
+        ])
+        for body in ["{}", #"{"groups":null}"#, #"{"groups":{}}"#] {
+            XCTAssertThrowsError(try CLIProxyAccountProvider.antigravityUsage(from: Data(body.utf8), now: Date())) {
+                XCTAssertEqual($0 as? CLIProxyError, .badResponse)
+            }
+        }
+    }
+
+    func testPluginErrorsNeverFallBackToGoogleOrLegacyManagement() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let failures: [(Int, String, CLIProxyError)] = [
+            (404, "{}", .httpStatus(404)),
+            (401, "{}", .invalidKey),
+            (403, #"{"error":"IP banned"}"#, .tooManyAttempts),
+            (429, "{}", .tooManyAttempts),
+            (200, #"{"groups":null}"#, .badResponse),
+            (200, #"{"groups":{}}"#, .badResponse),
+            (200, "invalid", .badResponse),
+        ]
+        for (status, body, expected) in failures {
+            server.reset()
+            server.responses["/v8/management/credentials"] = (200, """
+            {"files":[{"auth_index":"idx","type":"agy-pool","email":"ag@example.com",
+                       "project_id":"project","quota_plugin_id":"agy-pool"}]}
+            """)
+            server.responses["/v8/management/plugins/agy-pool/quota"] = (status, body)
+            do {
+                _ = try await proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")).fetch()
+                XCTFail("Expected \(expected)")
+            } catch let error as CLIProxyError {
+                XCTAssertEqual(error, expected)
+            }
+            XCTAssertEqual(server.requestLog(), [
+                "GET proxy.test/v8/management/credentials",
+                "GET proxy.test/v8/management/plugins/agy-pool/quota?auth_index=idx",
+            ])
+        }
+    }
+
+    func testPooledLoginWithoutPluginIDNeverAsksGoogleEvenWithAProject() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        for fields in [#""provider":"agy-pool""#, #""type":" AGY_POOL ","quota_plugin_id":"   ""#] {
+            server.reset()
+            server.responses["/v8/management/credentials"] = (200, """
+            {"files":[{"auth_index":"idx",\(fields),"email":"ag@example.com","project_id":"project"}]}
+            """)
+            do {
+                _ = try await proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")).fetch()
+                XCTFail("A pooled login needs a quota plugin")
+            } catch let error as CLIProxyError {
+                XCTAssertEqual(error, .badResponse)
+            }
+            XCTAssertEqual(server.requestLog(), ["GET proxy.test/v8/management/credentials"])
+        }
+    }
+
+    func testSameEmailPrefersEnabledPluginForDiscoveryUsageAndPriority() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let native = #"{"type":"antigravity","email":"AG@example.com","auth_index":"native","priority":9,"project_id":"p"}"#
+        let pooled = #"{"type":"agy-pool","email":"ag@example.com","auth_index":"pool","priority":2,"quota_plugin_id":"agy-pool"}"#
+        let disabled = #"{"type":"agy-pool","email":"Ag@example.com","auth_index":"off","priority":7,"quota_plugin_id":"agy-pool","disabled":true}"#
+        let login = CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")
+        for pair in [[native, pooled], [pooled, native]] {
+            server.reset()
+            let files = ([disabled] + pair).joined(separator: ",")
+            server.responses["/v8/management/credentials"] = (200, #"{"files":[\#(files)]}"#)
+            server.responses["/v8/management/plugins/agy-pool/quota"] = (200, #"{"groups":[]}"#)
+            let cache = CLIProxyAccountCache()
+            let accounts = try await CLIProxyClient(config: config, session: session).logins(cache: cache)
+
+            XCTAssertEqual(CLIProxyLoginKey.keys(from: accounts), [login])
+            let priority = ProxyPriority(kind: .antigravity, priority: 2, place: 2, loginCount: 2)
+            XCTAssertEqual(ProxyPriority.of(login, in: accounts), priority)
+            XCTAssertEqual(ProxyPriority.of(login, in: Array(accounts.reversed())), priority)
+            let withoutPool = accounts.filter { $0.authIndex != "pool" }
+            XCTAssertEqual(withoutPool.preferredAccount(for: login)?.authIndex, "native")
+            let usage = try await proxyRow(login, cache: cache).fetch()
+            XCTAssertEqual(usage.accountEmail, login.email)
+            XCTAssertEqual(server.requestLog(), [
+                "GET proxy.test/v8/management/credentials",
+                "GET proxy.test/v8/management/plugins/agy-pool/quota?auth_index=pool",
+            ])
+        }
+    }
+
+    func testPluginQuotaPreservesConfiguredBaseURLQuery() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let config = CLIProxyConfig(
+            baseURL: URL(string: "https://proxy.test/edge/proxy?tenant=team-a&mode=1")!,
+            managementKey: "mgmt-key",
+            claudeEmails: [:]
+        )
+        server.responses["/edge/proxy/v8/management/credentials"] = (200, """
+        {"files":[{"auth_index":"idx-1","provider":"agy-pool","email":"ag@example.com","quota_plugin_id":"agy-pool"}]}
+        """)
+        server.responses["/edge/proxy/v8/management/plugins/agy-pool/quota"] = (200, #"{"groups":[]}"#)
+        var row = proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com"))
+        row.proxyConfig = { config }
+
+        _ = try await row.fetch()
+
+        XCTAssertEqual(server.requestLog(), [
+            "GET proxy.test/edge/proxy/v8/management/credentials?tenant=team-a&mode=1",
+            "GET proxy.test/edge/proxy/v8/management/plugins/agy-pool/quota?tenant=team-a&mode=1&auth_index=idx-1",
+        ])
+    }
+
+    func testPluginQuotaKeyRejectionAndBanStopFurtherRequests() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let cases: [(Int, String, CLIProxyError)] = [
+            (401, "{}", .invalidKey),
+            (429, "{}", .tooManyAttempts),
+        ]
+        for (status, body, expected) in cases {
+            server.reset()
+            server.responses["/v8/management/credentials"] = (200, """
+            {"files":[
+              {"auth_index":"idx-1","provider":"agy-pool","email":"a@example.com","quota_plugin_id":"agy-pool"},
+              {"auth_index":"idx-2","provider":"agy-pool","email":"b@example.com","quota_plugin_id":"agy-pool"}
+            ]}
+            """)
+            server.responses["/v8/management/plugins/agy-pool/quota"] = (status, body)
+            let sharedCache = CLIProxyAccountCache()
+            let first = proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "a@example.com"), cache: sharedCache)
+            let second = proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "b@example.com"), cache: sharedCache)
+
+            for row in [first, second] {
+                do {
+                    _ = try await row.fetch()
+                    XCTFail("Expected \(expected)")
+                } catch let error as CLIProxyError {
+                    XCTAssertEqual(error, expected)
+                }
+            }
+            XCTAssertEqual(server.requestLog(), [
+                "GET proxy.test/v8/management/credentials",
+                "GET proxy.test/v8/management/plugins/agy-pool/quota?auth_index=idx-1",
+            ])
+        }
+    }
+
+    func testNativeAntigravityWinsOverPooledLoginWithoutPluginID() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[
+          {"auth_index":"pool","type":"agy-pool","email":"ag@example.com","priority":1},
+          {"auth_index":"7","type":"antigravity","email":"ag@example.com","priority":5,"project_id":"proj-ag"}
+        ]}
+        """)
+        let login = CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")
+        let cache = CLIProxyAccountCache()
+        let accounts = try await CLIProxyClient(config: config, session: session).logins(cache: cache)
+
+        XCTAssertEqual(accounts.preferredAccount(for: login)?.authIndex, "7")
+        XCTAssertEqual(ProxyPriority.of(login, in: accounts), ProxyPriority(kind: .antigravity, priority: 5, place: 1, loginCount: 2))
+        let usage = try await proxyRow(login, cache: cache).fetch()
+        XCTAssertEqual(usage.planName, "Google AI Pro")
+    }
+
+    func testSwitchingBetweenNativeAndPooledQuotaDoesNotServeStaleUsageCache() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let login = CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")
+        let sharedUsageCache = CLIProxyUsageCache()
+
+        var nativeRow = proxyRow(login, cache: CLIProxyAccountCache())
+        nativeRow.usageCache = sharedUsageCache
+        let nativeUsage = try await nativeRow.fetch()
+        XCTAssertEqual(nativeUsage.planName, "Google AI Pro")
+
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[
+          {"auth_index":"7","type":"antigravity","email":"ag@example.com","project_id":"proj-ag"},
+          {"auth_index":"pool","type":"agy-pool","email":"ag@example.com","quota_plugin_id":"agy-pool"}
+        ]}
+        """)
+        server.responses["/v8/management/plugins/agy-pool/quota"] = (200, """
+        {"groups":[{"displayName":"Gemini Models","buckets":[{"window":"5h","remainingFraction":0.25}]}]}
+        """)
+        var pooledRow = proxyRow(login, cache: CLIProxyAccountCache())
+        pooledRow.usageCache = sharedUsageCache
+        let pooledUsage = try await pooledRow.fetch()
+        XCTAssertNil(pooledUsage.planName)
+        XCTAssertEqual(pooledUsage.windows.map(\.usedPercent), [75])
     }
 
     func testAntigravityLoginTriesTheNextHostAndNamesEachGroup() async throws {

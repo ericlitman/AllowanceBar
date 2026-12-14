@@ -119,17 +119,26 @@ actor CLIProxyAccountCache {
             if block?.identity == identity { block = nil }
             return accounts
         } catch {
-            // Failures are never shared with later refreshes.
             if entry?.task == task { entry = nil }
-            switch error as? CLIProxyError {
-            case .invalidKey?:
-                block = Block(identity: identity, error: .invalidKey, until: nil)
-            case .tooManyAttempts?:
-                block = Block(identity: identity, error: .tooManyAttempts, until: now.addingTimeInterval(Self.banWait))
-            default:
-                break
-            }
+            recordBlock(for: error, identity: identity, now: now)
             throw error
+        }
+    }
+
+    func recordFailure(_ error: Error, for config: CLIProxyConfig, now: Date = Date()) {
+        recordBlock(for: error, identity: config.identity, now: now)
+    }
+
+    private func recordBlock(for error: Error, identity: String, now: Date) {
+        switch error as? CLIProxyError {
+        case .invalidKey?:
+            if entry?.identity == identity { entry = nil }
+            block = Block(identity: identity, error: .invalidKey, until: nil)
+        case .tooManyAttempts?:
+            if entry?.identity == identity { entry = nil }
+            block = Block(identity: identity, error: .tooManyAttempts, until: now.addingTimeInterval(Self.banWait))
+        default:
+            break
         }
     }
 }
@@ -138,6 +147,17 @@ struct CLIProxyClient: Sendable {
     let config: CLIProxyConfig
     var session: URLSession = HTTP.session
     var claudeRateLimits: ClaudeRateLimitGate = .shared
+
+    enum ManagementVersion: Equatable, Sendable {
+        case v8, v0
+
+        var apiCallPath: String {
+            switch self {
+            case .v8: return "v8/management/requests/api-call"
+            case .v0: return "v0/management/api-call"
+            }
+        }
+    }
 
     /// One login on the proxy. Holds identifiers only, never a token.
     struct Account: Equatable, Sendable {
@@ -157,6 +177,21 @@ struct CLIProxyClient: Sendable {
         let priority: Int
         /// Claude: the limits the proxy saw on this login's last message.
         let claudeQuota: ClaudeProxyQuota?
+        let managementVersion: ManagementVersion
+        let quotaPluginID: String?
+        let isPooled: Bool
+
+        var requiresPluginQuota: Bool {
+            kind == .antigravity && (isPooled || quotaPluginID != nil)
+        }
+
+        var hasEnabledAntigravityPlugin: Bool {
+            !disabled && kind == .antigravity && quotaPluginID != nil
+        }
+
+        var quotaCacheDiscriminator: String {
+            requiresPluginQuota ? "plugin:\(quotaPluginID ?? "")" : "native"
+        }
 
         init(
             kind: CLIProxyLoginKind = .claude,
@@ -167,7 +202,10 @@ struct CLIProxyClient: Sendable {
             projectID: String? = nil,
             planType: String? = nil,
             priority: Int = 0,
-            claudeQuota: ClaudeProxyQuota? = nil
+            claudeQuota: ClaudeProxyQuota? = nil,
+            managementVersion: ManagementVersion = .v8,
+            quotaPluginID: String? = nil,
+            isPooled: Bool = false
         ) {
             self.kind = kind
             self.authIndex = authIndex
@@ -178,6 +216,9 @@ struct CLIProxyClient: Sendable {
             self.planType = planType
             self.priority = priority
             self.claudeQuota = claudeQuota
+            self.managementVersion = managementVersion
+            self.quotaPluginID = quotaPluginID.nonEmpty
+            self.isPooled = isPooled
         }
     }
 
@@ -192,16 +233,24 @@ struct CLIProxyClient: Sendable {
     }
 
     private func fetchLogins() async throws -> [Account] {
-        let data = try await managementRequest(path: "auth-files", method: "GET", body: nil)
-        return try Self.parseLogins(data)
+        let data: Data
+        do {
+            let url = config.baseURL.appendingPathComponent("v8/management/credentials")
+            data = try await managementRequest(url: url, method: "GET")
+        } catch CLIProxyError.httpStatus(404) {
+            let url = config.baseURL.appendingPathComponent("v0/management/auth-files")
+            let legacy = try await managementRequest(url: url, method: "GET")
+            return try Self.parseLogins(legacy, managementVersion: .v0)
+        }
+        return try Self.parseLogins(data, managementVersion: .v8)
     }
 
     /// Keeps logins of supported kinds that have an index and an email.
-    static func parseLogins(_ data: Data) throws -> [Account] {
+    static func parseLogins(_ data: Data, managementVersion: ManagementVersion = .v8) throws -> [Account] {
         guard let list = try? JSONDecoder().decode(AuthFilesResponse.self, from: data) else {
             throw CLIProxyError.badResponse
         }
-        return list.files.compactMap { file in
+        let accounts: [Account] = list.files.compactMap { file in
             guard let kind = CLIProxyLoginKind(authType: file.provider ?? file.type),
                   let index = file.authIndex,
                   let email = file.email?.trimmingCharacters(in: .whitespaces), !email.isEmpty else {
@@ -218,19 +267,22 @@ struct CLIProxyClient: Sendable {
                 priority: file.priority?.value ?? 0,
                 claudeQuota: kind == .claude ? file.quota.flatMap {
                     ClaudeProxyQuota(signals: $0.signals ?? [:], observedAt: $0.observedAt)
-                } : nil
+                } : nil,
+                managementVersion: managementVersion,
+                quotaPluginID: file.quotaPluginID,
+                isPooled: [file.provider, file.type].contains { CLIProxyLoginKind.normalizedAuthType($0) == "agy-pool" }
             )
         }
+        return accounts.sorted { $0.hasEnabledAntigravityPlugin && !$1.hasEnabledAntigravityPlugin }
     }
 
     /// Asks the proxy to call Anthropic's usage endpoint with one login's token.
     /// After a 429 the login waits before asking again (`ClaudeRateLimitGate`).
     func claudeUsage(_ account: Account) async throws -> ClaudeProvider.UsageResponse {
-        let authIndex = account.authIndex
         let key = claudeRateLimitKey(account)
         try await claudeRateLimits.check(key)
         let result = try await apiCall(
-            authIndex: authIndex,
+            account: account,
             method: "GET",
             url: ClaudeProvider.usageURL.absoluteString,
             header: [
@@ -269,7 +321,7 @@ struct CLIProxyClient: Sendable {
         if let accountID = account.chatgptAccountID {
             header["Chatgpt-Account-Id"] = accountID
         }
-        let result = try await apiCall(authIndex: account.authIndex, method: "GET", url: Self.codexUsageURL, header: header)
+        let result = try await apiCall(account: account, method: "GET", url: Self.codexUsageURL, header: header)
         return try Self.upstreamBody(result)
     }
 
@@ -285,13 +337,32 @@ struct CLIProxyClient: Sendable {
     static let antigravityCodeAssistURL = "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
     static let antigravityCodeAssistBody = #"{"metadata":{"ideType":"ANTIGRAVITY"}}"#
 
+    func pluginQuota(_ account: Account) async throws -> Data {
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let base = config.baseURL.appendingPathComponent("v8/management/plugins")
+        guard let plugin = account.quotaPluginID?.addingPercentEncoding(withAllowedCharacters: unreserved),
+              let index = account.authIndex.addingPercentEncoding(withAllowedCharacters: unreserved),
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            throw CLIProxyError.badResponse
+        }
+        components.percentEncodedPath += "/\(plugin)/quota"
+        let query = "auth_index=\(index)"
+        if let existing = components.percentEncodedQuery, !existing.isEmpty {
+            components.percentEncodedQuery = "\(existing)&\(query)"
+        } else {
+            components.percentEncodedQuery = query
+        }
+        guard let url = components.url else { throw CLIProxyError.badResponse }
+        return try await managementRequest(url: url, method: "GET")
+    }
+
     func antigravityUsage(_ account: Account) async throws -> Data {
         guard let project = account.projectID else { throw CLIProxyError.missingProject }
         let body = try JSONSerialization.data(withJSONObject: ["project": project])
         var lastError: Error = CLIProxyError.badResponse
         for url in Self.antigravityQuotaURLs {
             let result = try await apiCall(
-                authIndex: account.authIndex,
+                account: account,
                 method: "POST",
                 url: url,
                 header: ["Content-Type": "application/json", "User-Agent": Self.antigravityUserAgent],
@@ -313,7 +384,7 @@ struct CLIProxyClient: Sendable {
         let fields: [String: String] = account.projectID.map { ["project": $0] } ?? [:]
         let body = try JSONSerialization.data(withJSONObject: fields)
         let result = try await apiCall(
-            authIndex: account.authIndex,
+            account: account,
             method: "POST",
             url: GeminiProvider.quotaURL.absoluteString,
             header: ["Content-Type": "application/json"],
@@ -328,7 +399,7 @@ struct CLIProxyClient: Sendable {
     /// every few hours (`CLIProxyPlanCache`). Callers run it next to the
     /// usage request, so a slow answer never holds up the limits for long.
     func plan(for account: Account, cache: CLIProxyPlanCache = .shared, recheck: Bool = false) async -> String? {
-        guard account.kind != .codex else { return nil }
+        guard account.kind != .codex, !account.requiresPluginQuota else { return nil }
         let key = [config.identity, account.kind.rawValue, account.email.lowercased(), account.projectID ?? ""]
             .joined(separator: "|")
         return await cache.plan(for: key, recheck: recheck) { await lookUpPlan(account) }
@@ -346,7 +417,7 @@ struct CLIProxyClient: Sendable {
                 let key = claudeRateLimitKey(account)
                 try await claudeRateLimits.check(key)
                 let result = try await apiCall(
-                    authIndex: account.authIndex,
+                    account: account,
                     method: "GET",
                     url: ClaudeProvider.profileURL.absoluteString,
                     header: [
@@ -363,7 +434,7 @@ struct CLIProxyClient: Sendable {
                 return ClaudeProvider.plan(fromProfile: try Self.upstreamBody(result))
             case .gemini:
                 let result = try await apiCall(
-                    authIndex: account.authIndex,
+                    account: account,
                     method: "POST",
                     url: GeminiProvider.loadCodeAssistURL.absoluteString,
                     header: ["Content-Type": "application/json"],
@@ -373,7 +444,7 @@ struct CLIProxyClient: Sendable {
                 return GeminiProvider.tierInfo(from: try Self.upstreamBody(result)).planName
             case .antigravity:
                 let result = try await apiCall(
-                    authIndex: account.authIndex,
+                    account: account,
                     method: "POST",
                     url: Self.antigravityCodeAssistURL,
                     header: ["Content-Type": "application/json", "User-Agent": Self.antigravityUserAgent],
@@ -402,19 +473,20 @@ struct CLIProxyClient: Sendable {
     /// Asks the proxy to make one request with a login's token. The proxy
     /// replaces `$TOKEN$` with that login's access token, so the token stays
     /// on the proxy.
-    func apiCall(
-        authIndex: String,
+    private func apiCall(
+        account: Account,
         method: String,
         url: String,
         header: [String: String],
         body: String? = nil,
         timeout: TimeInterval = 20
     ) async throws -> APICallResponse {
+        guard !account.requiresPluginQuota else { throw CLIProxyError.badResponse }
         var header = header
         header["Authorization"] = "Bearer $TOKEN$"
-        let call = APICallRequest(authIndex: authIndex, method: method, url: url, header: header, data: body)
+        let call = APICallRequest(authIndex: account.authIndex, method: method, url: url, header: header, data: body)
         let data = try await managementRequest(
-            path: "api-call",
+            url: config.baseURL.appendingPathComponent(account.managementVersion.apiCallPath),
             method: "POST",
             timeout: timeout,
             body: try JSONEncoder().encode(call)
@@ -426,12 +498,12 @@ struct CLIProxyClient: Sendable {
     }
 
     private func managementRequest(
-        path: String,
+        url: URL,
         method: String,
         timeout: TimeInterval = 20,
-        body: Data?
+        body: Data? = nil
     ) async throws -> Data {
-        var request = URLRequest(url: config.baseURL.appendingPathComponent("v0/management/\(path)"))
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("Bearer \(config.managementKey)", forHTTPHeaderField: "Authorization")
@@ -473,6 +545,7 @@ struct CLIProxyClient: Sendable {
         let email: String?
         let disabled: Bool?
         let projectID: String?
+        let quotaPluginID: String?
         /// Codex only: claims the proxy decoded from the ID token. Holds no
         /// token. Ignored when it isn't an object.
         let idToken: IDTokenClaims?
@@ -483,6 +556,7 @@ struct CLIProxyClient: Sendable {
         enum CodingKeys: String, CodingKey {
             case authIndex = "auth_index"
             case projectID = "project_id"
+            case quotaPluginID = "quota_plugin_id"
             case idToken = "id_token"
             case type, provider, email, disabled, priority, quota
         }
@@ -495,6 +569,7 @@ struct CLIProxyClient: Sendable {
             email = try? container.decodeIfPresent(String.self, forKey: .email)
             disabled = try? container.decodeIfPresent(Bool.self, forKey: .disabled)
             projectID = try? container.decodeIfPresent(String.self, forKey: .projectID)
+            quotaPluginID = try? container.decodeIfPresent(String.self, forKey: .quotaPluginID)
             idToken = try? container.decodeIfPresent(IDTokenClaims.self, forKey: .idToken)
             priority = try? container.decodeIfPresent(FlexibleInt.self, forKey: .priority)
             quota = try? container.decodeIfPresent(Quota.self, forKey: .quota)
@@ -722,13 +797,17 @@ enum CLIProxyLoginKind: String, Codable, CaseIterable, Sendable {
     case antigravity
     case gemini
 
+    fileprivate static func normalizedAuthType(_ value: String?) -> String? {
+        value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "_", with: "-")
+    }
+
     /// CLIProxyAPI's auth `type`/`provider`. Gemini CLI logins are
     /// "gemini-cli"; older auth files say "gemini".
     init?(authType: String?) {
-        switch authType?.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "_", with: "-") {
+        switch Self.normalizedAuthType(authType) {
         case "claude": self = .claude
         case "codex": self = .codex
-        case "antigravity": self = .antigravity
+        case "antigravity", "agy-pool": self = .antigravity
         case "gemini-cli", "gemini": self = .gemini
         default: return nil
         }

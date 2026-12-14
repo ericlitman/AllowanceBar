@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import Foundation
 
@@ -79,6 +80,15 @@ struct CLIProxyLoginKey: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+extension Array where Element == CLIProxyClient.Account {
+    func preferredAccount(for login: CLIProxyLoginKey) -> Element? {
+        let matches = filter { !$0.disabled && login.matches($0) }
+        return matches.first(where: \.hasEnabledAntigravityPlugin)
+            ?? matches.first { !$0.requiresPluginQuota }
+            ?? matches.first
+    }
+}
+
 /// One login on the CLIProxyAPI server shown as its own row: a Claude, Codex,
 /// Antigravity or Gemini account that needs no setup in Allowance Bar.
 ///
@@ -133,25 +143,30 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     func fetch(forceRefresh: Bool) async throws -> ProviderUsage {
         guard let config = proxyConfig() else { throw CLIProxyError.notConfigured }
-        let cacheKey = config.identity + "|" + id
+        let client = CLIProxyClient(config: config, session: session, claudeRateLimits: claudeRateLimits)
+        let accounts = try await client.logins(force: false, cache: accountCache)
+        guard let account = accounts.preferredAccount(for: login) else {
+            throw CLIProxyError.loginRemoved
+        }
+        let cacheKey = config.identity + "|" + id + "|" + account.quotaCacheDiscriminator
         if !forceRefresh, let cached = await usageCache.usage(for: cacheKey) {
             return cached
         }
-        let client = CLIProxyClient(config: config, session: session, claudeRateLimits: claudeRateLimits)
-        let accounts = try await client.logins(force: false, cache: accountCache)
-        let matches = accounts.filter(login.matches)
-        guard let account = matches.first(where: { !$0.disabled }) else {
-            throw CLIProxyError.loginRemoved
+        let usage: ProviderUsage
+        do {
+            usage = try await Self.usage(
+                for: account,
+                client: client,
+                planCache: planCache,
+                modelLimits: modelLimits,
+                usageRequests: claudeUsageRequests,
+                forceRefresh: forceRefresh,
+                now: Date()
+            )
+        } catch {
+            await accountCache.recordFailure(error, for: config)
+            throw error
         }
-        let usage = try await Self.usage(
-            for: account,
-            client: client,
-            planCache: planCache,
-            modelLimits: modelLimits,
-            usageRequests: claudeUsageRequests,
-            forceRefresh: forceRefresh,
-            now: Date()
-        )
         await usageCache.store(usage, for: cacheKey)
         return usage
     }
@@ -204,6 +219,11 @@ struct CLIProxyAccountProvider: UsageProvider {
             let data = try await client.codexUsage(account)
             usage = try codexUsage(from: data, fallbackPlan: account.planType, now: now)
         case .antigravity:
+            if account.requiresPluginQuota {
+                let data = try await client.pluginQuota(account)
+                usage = try antigravityUsage(from: data, allowMissingGroups: true, now: now)
+                break
+            }
             async let plan = client.plan(for: account, cache: planCache)
             let data = try await client.antigravityUsage(account)
             usage = try antigravityUsage(from: data, plan: await plan, now: now)
@@ -262,12 +282,20 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     /// Parses `retrieveUserQuotaSummary`: groups of models (e.g. "Gemini
     /// Models"), each with a 5-hour and a weekly bucket.
-    static func antigravityUsage(from data: Data, plan: String? = nil, now: Date) throws -> ProviderUsage {
+    static func antigravityUsage(
+        from data: Data,
+        plan: String? = nil,
+        allowMissingGroups: Bool = false,
+        now: Date
+    ) throws -> ProviderUsage {
         guard var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CLIProxyError.badResponse
         }
         if json["groups"] == nil, let nested = json["body"] as? [String: Any] {
             json = nested
+        }
+        if allowMissingGroups, json["groups"] == nil {
+            return ProviderUsage(planName: nil, windows: [], asOf: now)
         }
         guard let groups = json["groups"] as? [[String: Any]] else { throw CLIProxyError.badResponse }
 
@@ -331,7 +359,7 @@ struct CLIProxyAccountProvider: UsageProvider {
 
     private static func number(_ value: Any?) -> Double? {
         switch value {
-        case let number as NSNumber where !(value is Bool): return number.doubleValue
+        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID(): return number.doubleValue
         case let string as String: return Double(string.trimmingCharacters(in: .whitespaces))
         default: return nil
         }

@@ -15,7 +15,7 @@ see [CODEX_ACCOUNTS.md](CODEX_ACCOUNTS.md).
 | **Claude API** (`ClA`) | Anthropic organization Usage & Cost API | Paste an organization reporting key; shows current UTC calendar-month spending and input/output/cache tokens. Prepaid credits are unavailable via the public API; a link opens Console billing. |
 | **Gemini** (`Ge`) | Cloud Code quota API | Uses the Gemini CLI OAuth token (`~/.gemini/oauth_creds.json`); Pro/Flash/Flash-Lite daily quotas. |
 | **Muse Code** (`Mu`) | Your own Muse Code CLI via its `muse serve` protocol | Meta's coding agent. Shows the subscription's 5-hour and weekly limits and plan, read every 5 minutes through a ~1-second `muse serve` call that spends no prompt. Muse Code reads its own Meta login; Allowance Bar never sees it. Only subscriptions report limits: an API key or pay-as-you-go account shows a message instead, because Meta has no balance API. |
-| **Antigravity** (`Ag…`) | Cloud Code quota summary, through [CLIProxyAPI](#cliproxyapi) | Only for Antigravity logins on a CLIProxyAPI server; 5-hour and weekly limits for each model group. |
+| **Antigravity** (`Ag…`) | Cloud Code or a quota plugin through [CLIProxyAPI](#cliproxyapi) | Only for Antigravity logins on a CLIProxyAPI server; 5-hour and weekly limits for each model group. |
 | **OpenRouter** (`OR`) | `openrouter.ai/api/v1/credits` + `/api/v1/key` | Connect via OAuth (provisions a dedicated, revocable key) or paste a key; shows account credits when permitted, otherwise the key's limit/remaining balance or current-month spend. |
 | **DeepSeek** (`DS`) | `api.deepseek.com/user/balance` | Paste an API key; shows prepaid balance. |
 | **Kimi** (`Ki`) | `api.moonshot.ai/v1/users/me/balance` | Paste an API key; shows available balance. |
@@ -59,8 +59,8 @@ and [API billing guide](https://support.claude.com/en/articles/8977456-how-do-i-
 
 If you pool accounts in
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), Allowance Bar
-shows every Claude, Codex, Antigravity and Gemini login on the proxy, each as
-its own row. Nothing else to set up per account:
+shows Claude, Codex, Antigravity and Gemini logins on the proxy. Set up
+the connection once for all accounts.
 
 1. In **Settings → Providers → CLIProxyAPI**, enter the server address
    (default `http://127.0.0.1:8317`) and the proxy's management key
@@ -71,9 +71,9 @@ its own row. Nothing else to set up per account:
    Logins you add or remove on the proxy appear or disappear on the next
    refresh. Each ChatGPT workspace of one email gets its own row. Proxy rows
    stay out of the menu bar title until you turn them on there, unless no
-   other row is in it. Each row shows its plan: Claude's from the login's
-   profile, Gemini's and Antigravity's from Google's tier name (asked every
-   few hours), Codex's from the login list.
+   other row is in it. Allowance Bar reads Claude plans from the login's
+   profile and Codex plans from the login list. Every few hours it asks
+   Google for the tier of Gemini and native Antigravity logins.
 3. A login with the same email as an account on this Mac shows only once,
    through the local account (for Codex, the plan must match too). If the local account has no data or keeps
    failing for 10 minutes, the proxy row shows instead. Set a proxy row to **On** to always show both.
@@ -90,13 +90,25 @@ its own row. Nothing else to set up per account:
    including raw `100.x` addresses, because the key could cross a network
    unencrypted.
 
+Allowance Bar lists logins through `GET /v8/management/credentials`. Only
+an HTTP 404 on that request triggers a retry through the older
+`GET /v0/management/auth-files` endpoint. Allowance Bar uses the same
+management version for subsequent `api-call` requests.
+
+**Pooled Antigravity.** When a login advertises `quota_plugin_id`,
+Allowance Bar reads quota directly from the proxy's v8 plugin endpoint.
+The row needs no Google Cloud project and shows no plan. If an enabled
+plugin login and a native Antigravity login share an email, the row uses
+the plugin login's quota and priority. An `agy-pool` login without a
+plugin ID cannot report quota. Allowance Bar skips Google requests for
+that login.
+
 The proxy's
 [management API](https://github.com/router-for-me/CLIProxyAPI/blob/main/internal/api/handlers/management/api_tools.go)
-sends each usage request with the login's token on the proxy's machine, so
-Allowance Bar never receives a token. These are the same requests the proxy's
-own dashboard makes: ChatGPT's Codex usage, Google's Antigravity quota summary,
-the Gemini CLI quota and Anthropic's Claude usage. Proxy rows ask at most every
-two minutes; the Refresh button asks right away. If the proxy rejects the key,
+keeps provider tokens on the proxy's machine. For native logins, the proxy
+requests ChatGPT's Codex usage, Google's Antigravity quota summary, the
+Gemini CLI quota or Anthropic's Claude usage. Proxy rows ask at most every
+two minutes. The Refresh button asks right away. If the proxy rejects the key,
 Allowance Bar stops asking it until you change the key or address, so a wrong
 key can't get your Mac banned by the proxy.
 
