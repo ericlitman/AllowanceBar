@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import AgentMeter
 
@@ -113,22 +114,59 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(summary, "Allowance Bar")
     }
 
-    func testUsageMeterSeverityThresholds() {
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(59.9), .normal)
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(60), .warning)
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(84.9), .warning)
-        XCTAssertEqual(UsageMeterSeverity.forUsedPercent(85), .critical)
-    }
-
     func testUsageMeterSeverityQualifiers() {
         XCTAssertNil(UsageMeterSeverity.normal.qualifier)
         XCTAssertEqual(UsageMeterSeverity.warning.qualifier, "high usage")
         XCTAssertEqual(UsageMeterSeverity.critical.qualifier, "nearly used up")
     }
 
-    func testUsageMeterSeveritySymbols() {
-        XCTAssertNil(UsageMeterSeverity.normal.symbolName)
-        XCTAssertEqual(UsageMeterSeverity.warning.symbolName, "exclamationmark.triangle.fill")
-        XCTAssertEqual(UsageMeterSeverity.critical.symbolName, "exclamationmark.octagon.fill")
+    @MainActor
+    func testMenuBarValueShowsSeveritySymbolsOnlyWhenDifferentiatingWithoutColor() throws {
+        let text = "Cx 95%"
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        for severity: MenuBarSeverity in [.warning, .critical] {
+            let entries: [MenuBarEntry] = [(text, severity, "codex")]
+            let plain = MenuBarTitleRenderer.image(entries: entries, accessibilityDescription: "Usage",
+                                                  differentiateWithoutColor: false)
+            let withSymbol = MenuBarTitleRenderer.image(entries: entries, accessibilityDescription: "Usage",
+                                                       differentiateWithoutColor: true)
+            XCTAssertEqual(plain.size.width, width)
+            XCTAssertGreaterThan(withSymbol.size.width, plain.size.width)
+            try assertImageDrawsBeyond(withSymbol, width: plain.size.width)
+            XCTAssertEqual(plain.accessibilityDescription, "Usage")
+            XCTAssertEqual(withSymbol.accessibilityDescription, "Usage")
+        }
+    }
+
+    @MainActor
+    func testMenuBarIconShowsSeveritySymbolsOnlyWhenDifferentiatingWithoutColor() throws {
+        for severity: MenuBarSeverity in [.normal, .stale, .warning, .critical] {
+            let plain = MenuBarTitleRenderer.iconImage(severity: severity, accessibilityDescription: "Usage",
+                                                      differentiateWithoutColor: false)
+            let withSymbol = MenuBarTitleRenderer.iconImage(severity: severity, accessibilityDescription: "Usage",
+                                                           differentiateWithoutColor: true)
+            XCTAssertEqual(plain.size.width, 16)
+            if severity == .warning || severity == .critical {
+                XCTAssertGreaterThan(withSymbol.size.width, plain.size.width)
+                try assertImageDrawsBeyond(withSymbol, width: plain.size.width)
+            } else {
+                XCTAssertEqual(withSymbol.size, plain.size)
+            }
+            XCTAssertEqual(withSymbol.accessibilityDescription, "Usage")
+        }
+    }
+
+    @MainActor
+    private func assertImageDrawsBeyond(_ image: NSImage, width: CGFloat) throws {
+        let data = try XCTUnwrap(image.tiffRepresentation)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+        let startX = Int((width * CGFloat(bitmap.pixelsWide) / image.size.width).rounded(.up))
+        for x in startX..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh {
+                if let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.2 { return }
+            }
+        }
+        XCTFail("The severity symbol did not draw beyond the original image bounds")
     }
 }

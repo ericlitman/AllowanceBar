@@ -1,16 +1,20 @@
 import Foundation
 
-/// Window usage severity from percent thresholds (shared by menu bar tinting,
-/// progress bar color, and accessibility qualifiers).
-enum UsageMeterSeverity: Equatable {
+enum UsageMeterSeverity: Comparable {
     case normal, warning, critical
 
-    nonisolated static func forUsedPercent(_ percent: Double) -> Self {
-        switch percent {
-        case ..<60: return .normal
-        case ..<85: return .warning
-        default: return .critical
+    nonisolated static func forWindow(_ window: UsageWindow, now: Date = Date()) -> Self {
+        if let resetsAt = window.resetsAt, resetsAt <= now { return .normal }
+        let severity = forPercent(window.usedPercent)
+        if severity != .critical, let pace = window.pace(now: now) {
+            return pace == .ahead && window.usedPercent >= 25 ? .warning : .normal
         }
+        return severity
+    }
+
+    nonisolated static func forPercent(_ usedPercent: Double) -> Self {
+        if usedPercent >= 90 { return .critical }
+        return usedPercent >= 75 ? .warning : .normal
     }
 
     nonisolated var qualifier: String? {
@@ -63,7 +67,7 @@ struct UsageMeterBar: View {
     /// fill would end with even use across the window. Nil hides the marker.
     var paceMarkerPercent: Double? = nil
     /// The bar's thickness: its height, or its width when vertical.
-    var height: CGFloat = 6
+    var height: CGFloat = 5
     /// Fills from the bottom up, as in the vertical nano panel.
     var vertical = false
 
@@ -97,7 +101,7 @@ struct UsageMeterBar: View {
         }
         .frame(width: vertical ? height : nil, height: vertical ? nil : height)
         // Room for the pace marker on both sides of the bar.
-        .padding(vertical ? .horizontal : .vertical, 3)
+        .padding(vertical ? .horizontal : .vertical, 2)
         .accessibilityHidden(true)
     }
 }
@@ -110,29 +114,32 @@ extension CountDirection {
     }
 }
 
-/// A percent or balance value with its severity symbol. Warning and critical
-/// values take the severity's text color; severity is never shown by color
-/// alone, so they also carry a symbol.
 struct SeverityValueLabel: View {
     let text: String
     let symbolName: String?
-    /// Severity tint; nil draws the value in `plainColor`.
     let tint: Color?
     var plainColor: Color = .primary
     var font: Font = .meterValue()
-    var symbolFont: Font = .system(size: 10.5, weight: .semibold)
+    var isStale = false
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     var body: some View {
         HStack(spacing: 3) {
             Text(text).font(font)
-            if let symbolName {
-                Image(systemName: symbolName)
-                    .font(symbolFont)
+            if let symbol = isStale ? "clock" : (differentiateWithoutColor ? symbolName : nil) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
                     .accessibilityHidden(true)
             }
         }
         .foregroundStyle(tint ?? plainColor)
         .lineLimit(1)
         .fixedSize()
+    }
+}
+
+extension UsageWindow {
+    func severity(now: Date = Date()) -> UsageMeterSeverity {
+        .forWindow(self, now: now)
     }
 }

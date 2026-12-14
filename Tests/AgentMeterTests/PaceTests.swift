@@ -30,6 +30,25 @@ final class PaceTests: XCTestCase {
         XCTAssertNil(window(used: 44, left: week / 2, duration: nil).pace(now: now))
     }
 
+    func testWindowSeverityWithPace() {
+        XCTAssertEqual(window(used: 67, left: 20 * 3600, duration: week).severity(now: now), .normal)
+        XCTAssertEqual(window(used: 80, left: week * 0.2, duration: week).severity(now: now), .normal)
+        XCTAssertEqual(window(used: 18, left: week * 0.98, duration: week).severity(now: now), .normal)
+        XCTAssertEqual(window(used: 25, left: week * 0.98, duration: week).severity(now: now), .warning)
+        XCTAssertEqual(window(used: 73, left: week / 2, duration: week).severity(now: now), .warning)
+        XCTAssertEqual(window(used: 90, left: week * 0.01, duration: week).severity(now: now), .critical)
+        XCTAssertEqual(window(used: 100, left: week / 2, duration: week).severity(now: now), .critical)
+    }
+
+    func testWindowSeverityWithoutPace() {
+        let thresholds: [(Double, UsageMeterSeverity)] = [(74.9, .normal), (75, .warning), (89.9, .warning), (90, .critical)]
+        for (percent, expected) in thresholds {
+            XCTAssertEqual(window(used: percent, left: week / 2, duration: nil).severity(now: now), expected)
+            let noReset = UsageWindow(label: "Weekly", usedPercent: percent, resetsAt: nil, duration: week)
+            XCTAssertEqual(noReset.severity(now: now), expected)
+        }
+    }
+
     func testMarkerFollowsCountDirection() throws {
         let w = window(used: 10, left: week / 4, duration: week)
         XCTAssertEqual(try XCTUnwrap(CountDirection.used.paceMarkerPercent(for: w, now: now)), 75, accuracy: 0.0001)
@@ -165,5 +184,12 @@ final class PaceTests: XCTestCase {
         XCTAssertFalse(SettingsStore(defaults: defaults).nanoShowsPace)
         defaults.set(true, forKey: "nanoShowsPace")
         XCTAssertTrue(SettingsStore(defaults: defaults).nanoShowsPace)
+    }
+
+    func testExpiredCachedWindowDoesNotWarnAfterReset() {
+        let expired80 = UsageWindow(label: "Weekly", usedPercent: 80, resetsAt: now.addingTimeInterval(-1), duration: week)
+        let expired95 = UsageWindow(label: "Weekly", usedPercent: 95, resetsAt: now, duration: week)
+        XCTAssertEqual(UsageMeterSeverity.forWindow(expired80, now: now), .normal)
+        XCTAssertEqual(UsageMeterSeverity.forWindow(expired95, now: now), .normal)
     }
 }

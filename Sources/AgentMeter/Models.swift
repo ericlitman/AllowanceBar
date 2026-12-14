@@ -309,12 +309,17 @@ struct ProviderUsage: Equatable {
 
     /// The windows the menu bar text names: every one with `allWindows`
     /// (when there are several), else the most constrained one.
-    func menuWindows(allWindows: Bool) -> [UsageWindow] {
-        if allWindows, windows.count > 1 { return windows }
-        return worstWindow.map { [$0] } ?? []
+    func menuWindows(allWindows: Bool, now: Date = Date()) -> [UsageWindow] {
+        if allWindows { return windows }
+        return mostSevereWindow(now: now).map { [$0] } ?? []
     }
 
-    /// The most constrained window, used for the menu bar summary.
+    func mostSevereWindow(now: Date = Date()) -> UsageWindow? {
+        windows.max {
+            ($0.severity(now: now), $0.usedPercent) < ($1.severity(now: now), $1.usedPercent)
+        }
+    }
+
     var worstWindow: UsageWindow? {
         windows.max(by: { $0.usedPercent < $1.usedPercent })
     }
@@ -332,7 +337,7 @@ struct ProviderUsage: Equatable {
         func label(_ window: UsageWindow) -> String {
             window.menuLabel(direction: direction, showsPace: showsPace, now: now)
         }
-        let shown = menuWindows(allWindows: allWindows)
+        let shown = menuWindows(allWindows: allWindows, now: now)
         // A dash: nothing to show, and nothing wrong either (`note`).
         guard let first = shown.first else { return balance?.shortDisplay ?? note.map { _ in "–" } }
         guard shown.count > 1 else { return label(first) }

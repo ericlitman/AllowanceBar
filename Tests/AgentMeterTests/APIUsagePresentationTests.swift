@@ -24,7 +24,7 @@ final class APIUsagePresentationTests: XCTestCase {
         // The fixed footer remains outside the provider viewport when many
         // multi-row API summaries are present, and the provider list scrolls.
         let viewport = repeated.host.convert(scroll.bounds, from: scroll)
-        XCTAssertGreaterThan(repeated.host.bounds.height - viewport.height, 50)
+        XCTAssertGreaterThanOrEqual(repeated.host.bounds.height - viewport.height, 30 + 3 * GlassStyle.inset)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: document.frame.height))
         scroll.reflectScrolledClipView(scroll.contentView)
         XCTAssertGreaterThan(scroll.contentView.bounds.origin.y, 0)

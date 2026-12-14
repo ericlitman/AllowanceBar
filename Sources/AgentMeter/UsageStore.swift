@@ -401,75 +401,54 @@ final class UsageStore: ObservableObject {
     }
 
     /// Colored menu bar segments with per-provider severity.
-    var menuBarEntries: [MenuBarEntry] {
-        menuBarEntries(allWindows: settings.menuBarShowsAllLimits)
-    }
-
-    private func menuBarEntries(
-        allWindows: Bool,
-        showsPace: Bool = false,
-        showsPriority: Bool = false
-    ) -> [MenuBarEntry] {
-        let providers = titleProviders
+    func menuBarEntries(at now: Date = Date()) -> [MenuBarEntry] {
+        let providers = selectedTitleProviders(at: now)
         guard !providers.isEmpty else { return [("Allowance Bar", .normal, nil)] }
-        func entry(_ provider: any UsageProvider) -> MenuBarEntry {
-            providerMenuBarEntry(for: provider, allWindows: allWindows, showsPace: showsPace, showsPriority: showsPriority)
-        }
-
-        switch settings.menuBarStyle {
-        case .full:
-            return providers.map(entry)
-        case .compact:
-            if let provider = mostConstrainedMenuBarProvider(from: providers) {
-                return [entry(provider)]
-            }
-            return providers.map(entry)
-        case .icon:
-            return []
+        guard settings.menuBarStyle != .icon else { return [] }
+        return providers.map {
+            providerMenuBarEntry(for: $0, allWindows: settings.menuBarShowsAllLimits, now: now)
         }
     }
 
-    /// The providers the nano Usage Details panel names: the menu bar's,
-    /// with its own all-limits setting. With the icon-only menu bar style it
-    /// falls back to every menu bar provider, since a lone icon would tell
-    /// nothing.
-    private var nanoProviders: [any UsageProvider] {
+    private func selectedTitleProviders(at now: Date) -> [any UsageProvider] {
         let providers = titleProviders
-        if settings.menuBarStyle == .compact, let provider = mostConstrainedMenuBarProvider(from: providers) {
+        if settings.menuBarStyle == .compact,
+           let provider = mostConstrainedMenuBarProvider(from: providers, now: now) {
             return [provider]
         }
         return providers
     }
 
     /// The menu bar text for the horizontal nano panel.
-    var nanoEntries: [MenuBarEntry] {
-        let providers = nanoProviders
+    func nanoEntries(at now: Date = Date()) -> [MenuBarEntry] {
+        let providers = selectedTitleProviders(at: now)
         guard !providers.isEmpty else { return [("Allowance Bar", .normal, nil)] }
         return providers.map {
             providerMenuBarEntry(
                 for: $0,
                 allWindows: settings.nanoShowsAllLimits,
                 showsPace: settings.nanoShowsPace,
-                showsPriority: settings.nanoShowsProxyPriority
+                showsPriority: settings.nanoShowsProxyPriority,
+                now: now
             )
         }
     }
 
     /// The vertical nano panel's accounts: the same providers, limits, pace
     /// arrows and proxy places as `nanoEntries`, with each limit as a meter.
-    var nanoMeterEntries: [NanoMeterEntry] {
-        let providers = nanoProviders
+    func nanoMeterEntries(at now: Date = Date()) -> [NanoMeterEntry] {
+        let providers = selectedTitleProviders(at: now)
         guard !providers.isEmpty else {
             return [NanoMeterEntry(id: "app", providerID: nil, code: "Allowance Bar", windows: [],
                                    value: "", priority: nil, severity: .normal)]
         }
-        let now = Date()
+        let allWindows = settings.nanoShowsAllLimits
         return providers.map { provider in
             let providerState = state(for: provider.id)
-            let windows = providerState.usage?.menuWindows(allWindows: settings.nanoShowsAllLimits) ?? []
+            let windows = providerState.usage?.menuWindows(allWindows: allWindows, now: now) ?? []
             let value = windows.first.map {
                 $0.menuLabel(direction: settings.countDirection, showsPace: settings.nanoShowsPace, now: now)
-            } ?? providerSummaryText(for: providerState)
+            } ?? providerSummaryText(for: providerState, now: now)
             return NanoMeterEntry(
                 id: provider.id,
                 providerID: provider.id,
@@ -479,7 +458,9 @@ final class UsageStore: ObservableObject {
                 priority: settings.nanoShowsProxyPriority ? proxyPriority(for: provider)?.shortLabel : nil,
                 severity: MenuBarTitleRenderer.severity(
                     for: providerState,
-                    balanceThreshold: settings.balanceNotificationThreshold
+                    balanceThreshold: settings.balanceNotificationThreshold,
+                    allWindows: allWindows,
+                    now: now
                 )
             )
         }
@@ -490,22 +471,25 @@ final class UsageStore: ObservableObject {
     /// and per-provider menu bar visibility.
     var compactEntries: [CompactUsageEntry] {
         let showsPriority = settings.showsProxyPriority
+        let now = Date()
         return visibleProviders.map { provider in
             let providerState = state(for: provider.id)
             return CompactUsageEntry(
                 provider: provider,
                 priority: showsPriority ? proxyPriority(for: provider) : nil,
                 windows: providerState.usage?.windows ?? [],
-                summary: providerSummaryText(for: providerState),
+                summary: providerSummaryText(for: providerState, now: now),
                 severity: MenuBarTitleRenderer.severity(
                     for: providerState,
-                    balanceThreshold: settings.balanceNotificationThreshold
+                    balanceThreshold: settings.balanceNotificationThreshold,
+                    now: now
                 ),
                 accessibilityLabel: MenuBarAccessibilitySummary.providerSegment(
                     displayName: provider.displayName,
                     state: providerState,
                     countDirection: settings.countDirection,
-                    balanceThreshold: settings.balanceNotificationThreshold
+                    balanceThreshold: settings.balanceNotificationThreshold,
+                    now: now
                 ),
                 plan: providerState.usage?.planName
             )
@@ -513,14 +497,15 @@ final class UsageStore: ObservableObject {
     }
 
     /// Worst severity across title providers (for icon-only menu bar style).
-    var worstMenuBarSeverity: MenuBarSeverity {
+    func worstMenuBarSeverity(at now: Date = Date()) -> MenuBarSeverity {
         let providers = titleProviders
         guard !providers.isEmpty else { return .normal }
 
         let severities = providers.map {
             MenuBarTitleRenderer.severity(
                 for: state(for: $0.id),
-                balanceThreshold: settings.balanceNotificationThreshold
+                balanceThreshold: settings.balanceNotificationThreshold,
+                now: now
             )
         }
         return Self.worstSeverity(severities)
@@ -529,30 +514,32 @@ final class UsageStore: ObservableObject {
     /// Menu bar text, e.g. "Cx 5% · Cu 20%". Only visible providers with menu-bar
     /// visibility appear; compact mode shows the single most constrained entry.
     var menuBarTitle: String {
-        menuBarEntries.map(\.text).joined(separator: " · ")
+        menuBarEntries().map(\.text).joined(separator: " · ")
     }
 
     /// Spoken summary for the raster menu bar title (VoiceOver).
-    var menuBarAccessibilityDescription: String {
-        accessibilityDescription(allWindows: settings.menuBarShowsAllLimits)
+    func menuBarAccessibilityDescription(at now: Date = Date()) -> String {
+        accessibilityDescription(allWindows: settings.menuBarShowsAllLimits, now: now)
     }
 
     /// Spoken summary for the nano panel, matching `nanoEntries`.
-    var nanoAccessibilityDescription: String {
+    func nanoAccessibilityDescription(at now: Date = Date()) -> String {
         accessibilityDescription(
             allWindows: settings.nanoShowsAllLimits,
             includesPace: settings.nanoShowsPace,
-            includesPriority: settings.nanoShowsProxyPriority
+            includesPriority: settings.nanoShowsProxyPriority,
+            now: now
         )
     }
 
     private func accessibilityDescription(
         allWindows: Bool,
         includesPace: Bool = false,
-        includesPriority: Bool = false
+        includesPriority: Bool = false,
+        now: Date
     ) -> String {
         MenuBarAccessibilitySummary.build(
-            providers: menuBarSummaryProviders.map {
+            providers: selectedTitleProviders(at: now).map {
                 MenuBarAccessibilitySummary.ProviderInput(
                     displayName: $0.displayName,
                     state: state(for: $0.id),
@@ -562,34 +549,21 @@ final class UsageStore: ObservableObject {
             countDirection: settings.countDirection,
             balanceThreshold: settings.balanceNotificationThreshold,
             allWindows: allWindows,
-            includesPace: includesPace
+            includesPace: includesPace,
+            now: now
         )
-    }
-
-    /// Providers included in the spoken menu bar summary (icon mode always lists all).
-    private var menuBarSummaryProviders: [any UsageProvider] {
-        let providers = titleProviders
-        guard !providers.isEmpty else { return [] }
-
-        switch settings.menuBarStyle {
-        case .full, .icon:
-            return providers
-        case .compact:
-            if let provider = mostConstrainedMenuBarProvider(from: providers) {
-                return [provider]
-            }
-            return providers
-        }
     }
 
     private func providerMenuBarEntry(
         for provider: any UsageProvider,
         allWindows: Bool,
         showsPace: Bool = false,
-        showsPriority: Bool = false
+        showsPriority: Bool = false,
+        now: Date
     ) -> MenuBarEntry {
         let providerState = state(for: provider.id)
-        var text = "\(provider.shortCode) \(providerSummaryText(for: providerState, allWindows: allWindows, showsPace: showsPace))"
+        let summary = providerSummaryText(for: providerState, allWindows: allWindows, showsPace: showsPace, now: now)
+        var text = "\(provider.shortCode) \(summary)"
         if showsPriority, let priority = proxyPriority(for: provider) {
             text += " \(priority.shortLabel)"
         }
@@ -597,7 +571,9 @@ final class UsageStore: ObservableObject {
             text,
             MenuBarTitleRenderer.severity(
                 for: providerState,
-                balanceThreshold: settings.balanceNotificationThreshold
+                balanceThreshold: settings.balanceNotificationThreshold,
+                allWindows: allWindows,
+                now: now
             ),
             provider.id
         )
@@ -606,7 +582,8 @@ final class UsageStore: ObservableObject {
     private func providerSummaryText(
         for state: ProviderState,
         allWindows: Bool = false,
-        showsPace: Bool = false
+        showsPace: Bool = false,
+        now: Date
     ) -> String {
         switch state {
         case .loading:
@@ -617,35 +594,36 @@ final class UsageStore: ObservableObject {
             return usage.menuSummary(
                 direction: settings.countDirection,
                 allWindows: allWindows,
-                showsPace: showsPace
+                showsPace: showsPace,
+                now: now
             ) ?? "?"
         }
     }
 
     private func mostConstrainedMenuBarProvider(
-        from providers: [any UsageProvider]
+        from providers: [any UsageProvider],
+        now: Date
     ) -> (any UsageProvider)? {
-        var bestPercent: (provider: any UsageProvider, used: Double)?
-        var firstBalance: (provider: any UsageProvider, usage: ProviderUsage)?
+        var best: (provider: any UsageProvider, rank: (UsageMeterSeverity, Double))?
+        var firstBalance: (any UsageProvider)?
 
         for provider in providers {
-            guard let usage = state(for: provider.id).usage else { continue }
-            if let worst = usage.worstWindow {
-                if bestPercent == nil || worst.usedPercent > bestPercent!.used {
-                    bestPercent = (provider, worst.usedPercent)
-                }
+            let providerState = state(for: provider.id)
+            guard let usage = providerState.usage else { continue }
+            if case .ready = providerState, let window = usage.mostSevereWindow(now: now) {
+                let rank = (window.severity(now: now), window.usedPercent)
+                if let best, best.rank >= rank { continue }
+                best = (provider, rank)
+            } else if let window = usage.worstWindow {
+                let rank: (UsageMeterSeverity, Double) = (.normal, window.usedPercent)
+                if let best, best.rank >= rank { continue }
+                best = (provider, rank)
             } else if usage.balance != nil, firstBalance == nil {
-                firstBalance = (provider, usage)
+                firstBalance = provider
             }
         }
 
-        if let best = bestPercent {
-            return best.provider
-        }
-        if let balance = firstBalance {
-            return balance.provider
-        }
-        return nil
+        return best?.provider ?? firstBalance
     }
 
     nonisolated private static func worstSeverity(_ severities: [MenuBarSeverity]) -> MenuBarSeverity {

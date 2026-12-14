@@ -126,13 +126,13 @@ final class ProxyPriorityTests: XCTestCase {
         let store = try await makeStore(settings: settings, providers: [local])
 
         XCTAssertTrue(settings.nanoShowsProxyPriority, "On by default")
-        XCTAssertEqual(store.nanoEntries.map(\.text), ["Cl 30% #1"])
-        XCTAssertTrue(store.nanoAccessibilityDescription.contains(ProxyPriority(kind: .claude, priority: 3, place: 1, loginCount: 3).phrase))
-        XCTAssertEqual(store.menuBarEntries.map(\.text), ["Cl 30%"], "The menu bar title stays short")
+        XCTAssertEqual(store.nanoEntries().map(\.text), ["Cl 30% #1"])
+        XCTAssertTrue(store.nanoAccessibilityDescription().contains(ProxyPriority(kind: .claude, priority: 3, place: 1, loginCount: 3).phrase))
+        XCTAssertEqual(store.menuBarEntries().map(\.text), ["Cl 30%"], "The menu bar title stays short")
 
         settings.nanoShowsProxyPriority = false
-        XCTAssertEqual(store.nanoEntries.map(\.text), ["Cl 30%"])
-        XCTAssertFalse(store.nanoAccessibilityDescription.contains("CLIProxyAPI"))
+        XCTAssertEqual(store.nanoEntries().map(\.text), ["Cl 30%"])
+        XCTAssertFalse(store.nanoAccessibilityDescription().contains("CLIProxyAPI"))
         XCTAssertFalse(SettingsStore(defaults: defaults).nanoShowsProxyPriority, "The choice persists")
     }
 
