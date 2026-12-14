@@ -404,29 +404,27 @@ struct UsageMetersView: View {
 
     @ViewBuilder
     private var limits: some View {
-        let meters = ForEach(usage.windows, id: \.label) { window in
+        let windows = usage.displayWindows
+        let meters = ForEach(windows, id: \.label) { window in
             WindowMeter(providerName: providerName, window: window, settings: settings)
         }
-        if usage.windows.count > 1 {
-            // Three limits (Claude's 5h, week and Fable) share one row, with
-            // each reset under its bar. Otherwise two limits per row when
-            // they fit, and one per row for long model names.
+        if windows.count > 1 {
             ViewThatFits(in: .horizontal) {
-                if usage.windows.count == 3 {
+                if windows.count == 3 {
                     Grid(alignment: .leading, horizontalSpacing: 12) {
                         GridRow(alignment: .top) {
-                            ForEach(usage.windows, id: \.label) { window in
+                            ForEach(windows, id: \.label) { window in
                                 WindowMeter(providerName: providerName, window: window, settings: settings, resetBelow: true)
                             }
                         }
                     }
                 }
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-                    ForEach(Array(stride(from: 0, to: usage.windows.count, by: 2)), id: \.self) { start in
+                    ForEach(Array(stride(from: 0, to: windows.count, by: 2)), id: \.self) { start in
                         GridRow(alignment: .top) {
-                            WindowMeter(providerName: providerName, window: usage.windows[start], settings: settings)
-                            if start + 1 < usage.windows.count {
-                                WindowMeter(providerName: providerName, window: usage.windows[start + 1], settings: settings)
+                            WindowMeter(providerName: providerName, window: windows[start], settings: settings)
+                            if start + 1 < windows.count {
+                                WindowMeter(providerName: providerName, window: windows[start + 1], settings: settings)
                             } else {
                                 Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                             }
@@ -436,7 +434,6 @@ struct UsageMetersView: View {
                 VStack(alignment: .leading, spacing: 9) { meters }
             }
         } else {
-            // A single limit keeps half the width, like its neighbors.
             HStack(spacing: 14) {
                 meters
                 Color.clear.frame(height: 1)

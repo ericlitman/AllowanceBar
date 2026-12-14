@@ -2237,12 +2237,12 @@
         }
       }
     },
-    "Shows every limit in dropdown order, e.g. “Cx 8% (35%)” for the Codex 5-hour and weekly limits.": {
+    "Shows every limit in dropdown order, e.g. “Cx 35% (8%)” for the Codex weekly and 5-hour limits.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Muestra todos los límites en el orden del menú, p. ej., “Cx 8% (35%)” para los límites de 5 horas y semanal de Codex."
+            "value": "Muestra todos los límites en el orden del menú, p. ej., “Cx 35% (8%)” para los límites semanal y de 5 horas de Codex."
           }
         }
       }

@@ -131,8 +131,8 @@ final class PaceTests: XCTestCase {
             asOf: now
         )
         // 38% used, 20% gone: ahead. 24% used, 50% gone: under. No length: no arrow.
-        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, showsPace: true, now: now), "38%↗ (24%↘, 10%)")
-        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, now: now), "38% (24%, 10%)")
+        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, showsPace: true, now: now), "24%↘ (38%↗, 10%)")
+        XCTAssertEqual(usage.menuSummary(direction: .used, allWindows: true, now: now), "24% (38%, 10%)")
         XCTAssertEqual(usage.menuSummary(direction: .used, showsPace: true, now: now), "38%↗")
     }
 

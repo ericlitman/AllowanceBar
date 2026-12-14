@@ -495,7 +495,7 @@ final class UsageStore: ObservableObject {
             return CompactUsageEntry(
                 provider: provider,
                 priority: showsPriority ? proxyPriority(for: provider) : nil,
-                windows: providerState.usage?.windows ?? [],
+                windows: providerState.usage?.displayWindows ?? [],
                 summary: providerSummaryText(for: providerState),
                 severity: MenuBarTitleRenderer.severity(
                     for: providerState,
