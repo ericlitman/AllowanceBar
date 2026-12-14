@@ -28,7 +28,7 @@ struct ProxyPriority: Equatable, Sendable {
         let enabled = accounts.filter { !$0.disabled && $0.kind == login.kind }
         guard enabled.count > 1,
               Set(enabled.map(\.priority)).count > 1,
-              let account = enabled.first(where: login.matches) else { return nil }
+              let account = enabled.preferredAccount(for: login) else { return nil }
         let ahead = enabled.filter { $0.priority > account.priority }.count
         return ProxyPriority(kind: login.kind, priority: account.priority, place: ahead + 1, loginCount: enabled.count)
     }
