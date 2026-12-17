@@ -81,11 +81,17 @@ struct CLIProxyLoginKey: Codable, Equatable, Hashable, Sendable {
 }
 
 extension Array where Element == CLIProxyClient.Account {
-    func preferredAccount(for login: CLIProxyLoginKey) -> Element? {
+    func preferredAccount(for login: CLIProxyLoginKey, now: Date = Date()) -> Element? {
         let matches = filter { !$0.disabled && login.matches($0) }
-        return matches.first(where: \.hasEnabledAntigravityPlugin)
-            ?? matches.first { !$0.requiresPluginQuota }
-            ?? matches.first
+        let plugins = matches.filter(\.hasEnabledAntigravityPlugin)
+        if !plugins.isEmpty {
+            return plugins.first { !$0.isSignedOut(at: now) } ?? plugins.first
+        }
+        let nonPlugins = matches.filter { !$0.requiresPluginQuota }
+        if !nonPlugins.isEmpty {
+            return nonPlugins.first { !$0.isSignedOut(at: now) } ?? nonPlugins.first
+        }
+        return matches.first { !$0.isSignedOut(at: now) } ?? matches.first
     }
 }
 
@@ -140,8 +146,10 @@ struct CLIProxyAccountProvider: UsageProvider {
     func codexRenewal() async -> SubscriptionRenewalInfo? {
         guard login.kind == .codex, let config = proxyConfig() else { return nil }
         let client = CLIProxyClient(config: config, session: session)
+        let now = Date()
         guard let accounts = try? await client.logins(cache: accountCache),
-              let account = accounts.first(where: { !$0.disabled && login.matches($0) }) else { return nil }
+              let account = accounts.preferredAccount(for: login, now: now),
+              !account.isSignedOut(at: now) else { return nil }
         return await client.codexRenewal(account)
     }
 
@@ -153,9 +161,11 @@ struct CLIProxyAccountProvider: UsageProvider {
         guard let config = proxyConfig() else { throw CLIProxyError.notConfigured }
         let client = CLIProxyClient(config: config, session: session, claudeRateLimits: claudeRateLimits)
         let accounts = try await client.logins(force: false, cache: accountCache)
-        guard let account = accounts.preferredAccount(for: login) else {
+        let now = Date()
+        guard let account = accounts.preferredAccount(for: login, now: now) else {
             throw CLIProxyError.loginRemoved
         }
+        if account.isSignedOut(at: now) { throw CLIProxyError.loginSignedOut }
         let cacheKey = config.identity + "|" + id + "|" + account.quotaCacheDiscriminator
         if !forceRefresh, let cached = await usageCache.usage(for: cacheKey) {
             return cached
@@ -169,7 +179,7 @@ struct CLIProxyAccountProvider: UsageProvider {
                 modelLimits: modelLimits,
                 usageRequests: claudeUsageRequests,
                 forceRefresh: forceRefresh,
-                now: Date()
+                now: now
             )
         } catch {
             await accountCache.recordFailure(error, for: config)
@@ -188,6 +198,7 @@ struct CLIProxyAccountProvider: UsageProvider {
         forceRefresh: Bool = false,
         now: Date
     ) async throws -> ProviderUsage {
+        if account.isSignedOut(at: now) { throw CLIProxyError.loginSignedOut }
         var usage: ProviderUsage
         switch account.kind {
         case .claude:

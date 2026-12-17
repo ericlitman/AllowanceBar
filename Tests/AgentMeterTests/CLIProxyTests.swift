@@ -2110,6 +2110,246 @@ final class CLIProxyTests: XCTestCase {
 
         XCTAssertEqual(SettingsStore(defaults: defaults).cliProxyLogins, logins)
     }
+
+    func testParseLoginsDecodesV8SignInFieldsAndDefaultsV0() throws {
+        let v8 = Data("""
+        {"files":[
+          {"auth_index":"a","type":"claude","email":"a@example.com",
+           "requires_sign_in":true,"unavailable":true,"status":"  error  ",
+           "access_token_expires_at":"2026-12-17T15:00:00.500000-06:00"},
+          {"auth_index":"b","type":"codex","email":"b@example.com",
+           "requires_sign_in":true,"unavailable":false,"status":"   ",
+           "access_token_expires_at":"not-a-date"},
+          {"auth_index":"c","type":"gemini-cli","email":"c@example.com",
+           "access_token_expires_at":"2026-12-17T15:00:00.1234567-06:00"}
+        ]}
+        """.utf8)
+        let v8Accounts = try CLIProxyClient.parseLogins(v8, managementVersion: .v8)
+        XCTAssertEqual(v8Accounts.count, 3)
+        XCTAssertTrue(v8Accounts[0].requiresSignIn)
+        XCTAssertTrue(v8Accounts[0].unavailable)
+        XCTAssertEqual(v8Accounts[0].status, "error")
+        let expectedBase = try XCTUnwrap(ClaudeProxyQuota.date(fromISO8601: "2026-12-17T15:00:00-06:00"))
+        XCTAssertEqual(try XCTUnwrap(v8Accounts[0].accessTokenExpiresAt).timeIntervalSince1970, expectedBase.timeIntervalSince1970 + 0.5, accuracy: 0.001)
+        XCTAssertTrue(v8Accounts[1].requiresSignIn)
+        XCTAssertFalse(v8Accounts[1].unavailable)
+        XCTAssertNil(v8Accounts[1].status)
+        XCTAssertNil(v8Accounts[1].accessTokenExpiresAt)
+        XCTAssertNotNil(v8Accounts[2].accessTokenExpiresAt)
+
+        let v0 = Data("""
+        {"files":[{"auth_index":"c","type":"claude","email":"c@example.com"}]}
+        """.utf8)
+        let v0Accounts = try CLIProxyClient.parseLogins(v0, managementVersion: .v0)
+        XCTAssertEqual(v0Accounts.count, 1)
+        XCTAssertFalse(v0Accounts[0].requiresSignIn)
+        XCTAssertFalse(v0Accounts[0].unavailable)
+        XCTAssertNil(v0Accounts[0].status)
+        XCTAssertNil(v0Accounts[0].accessTokenExpiresAt)
+    }
+
+    func testAccountIsSignedOutPredicate() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let cases: [(Bool, Bool, String?, Date?, Bool, String)] = [
+            (true, true, nil, nil, true, "unavailable"),
+            (true, false, "error", nil, true, "lowercase error status"),
+            (true, false, "ERROR", nil, true, "uppercase ERROR status"),
+            (true, false, " Error ", nil, true, "trimmed mixed-case error status"),
+            (true, false, "active", now, true, "expiry equal to now"),
+            (true, false, "active", now.addingTimeInterval(-1), true, "expiry before now"),
+            (true, false, "active", now.addingTimeInterval(60), false, "unexpired active requiresSignIn"),
+            (true, false, nil, nil, false, "nil status and expiry with requiresSignIn"),
+            (false, true, "error", now.addingTimeInterval(-60), false, "requiresSignIn false ignores all signals"),
+        ]
+        for (requiresSignIn, unavailable, status, expiresAt, expected, label) in cases {
+            let account = CLIProxyClient.Account(
+                authIndex: "idx",
+                email: "a@example.com",
+                disabled: false,
+                requiresSignIn: requiresSignIn,
+                unavailable: unavailable,
+                status: status,
+                accessTokenExpiresAt: expiresAt
+            )
+            XCTAssertEqual(account.isSignedOut(at: now), expected, label)
+        }
+    }
+
+    func testSignedOutProxyRowsThrowWithoutAPICallsAcrossProvidersCacheHeadersAndRateLimit() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let sharedUsageCache = CLIProxyUsageCache()
+        let claudeLogin = CLIProxyLoginKey(kind: .claude, email: "main@example.com")
+
+        var healthyClaude = proxyRow(claudeLogin, cache: CLIProxyAccountCache())
+        healthyClaude.usageCache = sharedUsageCache
+        _ = try await healthyClaude.fetch()
+        XCTAssertEqual(server.apiCalls().count, 2)
+
+        server.reset()
+        let freshQuota = quotaJSON(observedAgo: 60)
+        let pastExpiry = ISO8601DateFormatter.plain.string(from: Date().addingTimeInterval(-60))
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[
+          {"auth_index":"idx-claude","type":"claude","email":"main@example.com","requires_sign_in":true,"unavailable":true,"quota":\(freshQuota)},
+          {"auth_index":"idx-codex","type":"codex","email":"codex@example.com","requires_sign_in":true,"status":"ERROR",
+           "id_token":{"chatgpt_account_id":"acct-codex","plan_type":"plus"}},
+          {"auth_index":"idx-gem","type":"gemini-cli","email":"gem@example.com","project_id":"proj-gem",
+           "requires_sign_in":true,"access_token_expires_at":"\(pastExpiry)"},
+          {"auth_index":"idx-ag","type":"agy-pool","email":"ag@example.com","quota_plugin_id":"agy-pool",
+           "requires_sign_in":true,"unavailable":true}
+        ]}
+        """)
+        let rateLimits = ClaudeRateLimitGate()
+        _ = await rateLimits.limited(ClaudeRateLimitGate.key(email: "main@example.com", fallback: ""), retryAfter: 600)
+
+        var signedOutClaude = proxyRow(claudeLogin, cache: CLIProxyAccountCache())
+        signedOutClaude.usageCache = sharedUsageCache
+        signedOutClaude.claudeRateLimits = rateLimits
+        signedOutClaude.modelLimits = await memoryWithoutModelLimits()
+
+        let rows: [CLIProxyAccountProvider] = [
+            signedOutClaude,
+            proxyRow(CLIProxyLoginKey(kind: .codex, email: "codex@example.com", accountID: "acct-codex")),
+            proxyRow(CLIProxyLoginKey(kind: .gemini, email: "gem@example.com", projectID: "proj-gem")),
+            proxyRow(CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")),
+        ]
+        for row in rows {
+            do {
+                _ = try await row.fetch()
+                XCTFail("Expected loginSignedOut for \(row.login.kind)")
+            } catch let error as CLIProxyError {
+                XCTAssertEqual(error, .loginSignedOut, "Unexpected error for \(row.login.kind)")
+            }
+        }
+        XCTAssertTrue(server.apiCalls().isEmpty)
+        XCTAssertTrue(server.requestLog().allSatisfy { $0 == "GET proxy.test/v8/management/credentials" })
+    }
+
+    func testClaudeLocalFallbackThrowsSignedOutWithoutAPICallsWhileValidLocalTokenStillWorks() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let freshQuota = quotaJSON(observedAgo: 60)
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[
+          {"auth_index":"idx-main","type":"claude","email":"main@example.com",
+           "requires_sign_in":true,"unavailable":true,"quota":\(freshQuota)}
+        ]}
+        """)
+
+        let expired = try makeProvider(expiresAt: 1, config: config, modelLimits: await memoryWithoutModelLimits())
+        do {
+            _ = try await expired.fetch()
+            XCTFail("Expected loginSignedOut")
+        } catch let error as CLIProxyError {
+            XCTAssertEqual(error, .loginSignedOut)
+        }
+        XCTAssertTrue(server.apiCalls().isEmpty)
+        XCTAssertTrue(server.directRequests.isEmpty)
+
+        server.reset()
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[
+          {"auth_index":"idx-main","type":"claude","email":"main@example.com",
+           "requires_sign_in":true,"unavailable":true,"quota":\(freshQuota)}
+        ]}
+        """)
+        let futureExpiry = Date().addingTimeInterval(3_600).timeIntervalSince1970 * 1_000
+        let valid = try makeProvider(expiresAt: futureExpiry, config: config, modelLimits: await memoryWithoutModelLimits())
+        let usage = try await valid.fetch()
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [7])
+        XCTAssertTrue(server.apiCalls().isEmpty)
+        XCTAssertEqual(server.directRequests.count, 1)
+    }
+
+    func testActiveUnexpiredRequiresSignInLoginStillRequestsProfileAndUsage() async throws {
+        let server = MockCLIProxyURLProtocol.server
+        let futureExpiry = ISO8601DateFormatter.plain.string(from: Date().addingTimeInterval(3_600))
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[
+          {"auth_index":"idx-main","type":"claude","email":"main@example.com",
+           "requires_sign_in":true,"unavailable":false,"status":"active","access_token_expires_at":"\(futureExpiry)"}
+        ]}
+        """)
+
+        let usage = try await proxyRow(CLIProxyLoginKey(kind: .claude, email: "main@example.com")).fetch()
+
+        XCTAssertEqual(usage.planName, "Pro")
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [42])
+        let urls = server.apiCalls().compactMap { $0["url"] as? String }
+        XCTAssertEqual(urls, [ClaudeProvider.profileURL.absoluteString, ClaudeProvider.usageURL.absoluteString])
+    }
+
+    func testDuplicateSelectionPrefersSignedInMatchAndSignedOutPluginNeverFallsBackToNative() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let claudeLogin = CLIProxyLoginKey(kind: .claude, email: "dup@example.com")
+        let signedOutClaude = CLIProxyClient.Account(
+            kind: .claude, authIndex: "bad", email: "dup@example.com", disabled: false,
+            requiresSignIn: true, unavailable: true
+        )
+        let healthyClaude = CLIProxyClient.Account(
+            kind: .claude, authIndex: "good", email: "dup@example.com", disabled: false
+        )
+        for pair in [[signedOutClaude, healthyClaude], [healthyClaude, signedOutClaude]] {
+            XCTAssertEqual(pair.preferredAccount(for: claudeLogin, now: now)?.authIndex, "good")
+            XCTAssertEqual(
+                ClaudeProvider.proxyAccount(in: pair, email: "dup@example.com", isDefaultAccount: false, now: now)?.authIndex,
+                "good"
+            )
+        }
+
+        let agLogin = CLIProxyLoginKey(kind: .antigravity, email: "ag@example.com")
+        let signedOutPlugin = CLIProxyClient.Account(
+            kind: .antigravity, authIndex: "plugin-bad", email: "ag@example.com", disabled: false,
+            quotaPluginID: "agy-pool", isPooled: true, requiresSignIn: true, unavailable: true
+        )
+        let healthyPlugin = CLIProxyClient.Account(
+            kind: .antigravity, authIndex: "plugin-good", email: "ag@example.com", disabled: false,
+            quotaPluginID: "agy-pool", isPooled: true
+        )
+        let healthyNative = CLIProxyClient.Account(
+            kind: .antigravity, authIndex: "native", email: "ag@example.com", disabled: false,
+            projectID: "proj-ag"
+        )
+        for pair in [[signedOutPlugin, healthyPlugin], [healthyPlugin, signedOutPlugin]] {
+            XCTAssertEqual(pair.preferredAccount(for: agLogin, now: now)?.authIndex, "plugin-good")
+        }
+        for pair in [[signedOutPlugin, healthyNative], [healthyNative, signedOutPlugin]] {
+            XCTAssertEqual(pair.preferredAccount(for: agLogin, now: now)?.authIndex, "plugin-bad")
+        }
+
+        let server = MockCLIProxyURLProtocol.server
+        let pluginJSON = #"{"auth_index":"plugin-bad","type":"agy-pool","email":"ag@example.com","quota_plugin_id":"agy-pool","requires_sign_in":true,"unavailable":true}"#
+        let nativeJSON = #"{"auth_index":"native","type":"antigravity","email":"ag@example.com","project_id":"proj-ag"}"#
+        for pair in [[pluginJSON, nativeJSON], [nativeJSON, pluginJSON]] {
+            server.reset()
+            server.responses["/v8/management/credentials"] = (200, #"{"files":[\#(pair.joined(separator: ","))]}"#)
+            do {
+                _ = try await proxyRow(agLogin).fetch()
+                XCTFail("Signed-out plugin must not fall back to native Google")
+            } catch let error as CLIProxyError {
+                XCTAssertEqual(error, .loginSignedOut)
+            }
+            XCTAssertTrue(server.apiCalls().isEmpty)
+            XCTAssertEqual(server.requestLog(), ["GET proxy.test/v8/management/credentials"])
+        }
+    }
+
+    func testSignedOutCodexRenewalReturnsNilWithoutAPICalls() async {
+        let server = MockCLIProxyURLProtocol.server
+        server.responses["/v8/management/credentials"] = (200, """
+        {"files":[
+          {"auth_index":"idx-codex","type":"codex","email":"codex@example.com",
+           "requires_sign_in":true,"unavailable":true,
+           "id_token":{"chatgpt_account_id":"acct-signed-out","plan_type":"plus"}}
+        ]}
+        """)
+        let login = CLIProxyLoginKey(kind: .codex, email: "codex@example.com", accountID: "acct-signed-out")
+
+        let renewal = await proxyRow(login).codexRenewal()
+
+        XCTAssertNil(renewal)
+        XCTAssertTrue(server.apiCalls().isEmpty)
+        XCTAssertEqual(server.requestLog(), ["GET proxy.test/v8/management/credentials"])
+    }
 }
 
 /// A local account that reports an email after an optional delay.

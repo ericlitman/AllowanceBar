@@ -192,7 +192,7 @@ struct ClaudeProvider: AccountConfigurableProvider {
         let client = CLIProxyClient(config: config, session: session, claudeRateLimits: rateLimits)
         let provider = self
         guard let account = await Deadline.value(within: Self.proxyNumbersWait, {
-            try? await provider.proxyLogin(client)
+            try? await provider.proxyLogin(client, now: now)
         }), let quota = account.claudeQuota, quota.isFresh(now: now) else {
             return nil
         }
@@ -213,14 +213,15 @@ struct ClaudeProvider: AccountConfigurableProvider {
     }
 
     /// The proxy login that matches this account.
-    func proxyLogin(_ client: CLIProxyClient) async throws -> CLIProxyClient.Account {
+    func proxyLogin(_ client: CLIProxyClient, now: Date = Date()) async throws -> CLIProxyClient.Account {
         let config = client.config
         let accounts = try await client.claudeAccounts(cache: proxyAccountCache)
         let email = config.claudeEmails[id] ?? Self.accountEmail(atPath: accountInfoPath)
-        guard let account = Self.proxyAccount(in: accounts, email: email, isDefaultAccount: id == "claude") else {
+        guard let account = Self.proxyAccount(in: accounts, email: email, isDefaultAccount: id == "claude", now: now) else {
             throw CLIProxyError.loginNotFound
         }
         guard !account.disabled else { throw CLIProxyError.loginDisabled }
+        guard !account.isSignedOut(at: now) else { throw CLIProxyError.loginSignedOut }
         return account
     }
 
@@ -256,11 +257,14 @@ struct ClaudeProvider: AccountConfigurableProvider {
     static func proxyAccount(
         in accounts: [CLIProxyClient.Account],
         email: String?,
-        isDefaultAccount: Bool
+        isDefaultAccount: Bool,
+        now: Date = Date()
     ) -> CLIProxyClient.Account? {
         if let email = email?.trimmingCharacters(in: .whitespaces), !email.isEmpty {
             let matches = accounts.filter { $0.email.caseInsensitiveCompare(email) == .orderedSame }
-            return matches.first { !$0.disabled } ?? matches.first
+            return matches.first { !$0.disabled && !$0.isSignedOut(at: now) }
+                ?? matches.first { !$0.disabled }
+                ?? matches.first
         }
         guard isDefaultAccount, accounts.count == 1 else { return nil }
         return accounts.first
