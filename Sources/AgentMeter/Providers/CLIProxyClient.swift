@@ -180,6 +180,14 @@ struct CLIProxyClient: Sendable {
         let managementVersion: ManagementVersion
         let quotaPluginID: String?
         let isPooled: Bool
+        let requiresSignIn: Bool
+        let unavailable: Bool
+        let status: String?
+        let accessTokenExpiresAt: Date?
+
+        func isSignedOut(at now: Date = Date()) -> Bool {
+            requiresSignIn && (unavailable || status?.lowercased() == "error" || accessTokenExpiresAt.map { $0 <= now } == true)
+        }
 
         var requiresPluginQuota: Bool {
             kind == .antigravity && (isPooled || quotaPluginID != nil)
@@ -205,7 +213,11 @@ struct CLIProxyClient: Sendable {
             claudeQuota: ClaudeProxyQuota? = nil,
             managementVersion: ManagementVersion = .v8,
             quotaPluginID: String? = nil,
-            isPooled: Bool = false
+            isPooled: Bool = false,
+            requiresSignIn: Bool = false,
+            unavailable: Bool = false,
+            status: String? = nil,
+            accessTokenExpiresAt: Date? = nil
         ) {
             self.kind = kind
             self.authIndex = authIndex
@@ -219,6 +231,10 @@ struct CLIProxyClient: Sendable {
             self.managementVersion = managementVersion
             self.quotaPluginID = quotaPluginID.nonEmpty
             self.isPooled = isPooled
+            self.requiresSignIn = requiresSignIn
+            self.unavailable = unavailable
+            self.status = status.nonEmpty
+            self.accessTokenExpiresAt = accessTokenExpiresAt
         }
     }
 
@@ -270,7 +286,11 @@ struct CLIProxyClient: Sendable {
                 } : nil,
                 managementVersion: managementVersion,
                 quotaPluginID: file.quotaPluginID,
-                isPooled: [file.provider, file.type].contains { CLIProxyLoginKind.normalizedAuthType($0) == "agy-pool" }
+                isPooled: [file.provider, file.type].contains { CLIProxyLoginKind.normalizedAuthType($0) == "agy-pool" },
+                requiresSignIn: file.requiresSignIn ?? false,
+                unavailable: file.unavailable ?? false,
+                status: file.status,
+                accessTokenExpiresAt: file.accessTokenExpiresAt.flatMap(ClaudeProxyQuota.date(fromISO8601:))
             )
         }
         return accounts.sorted { $0.hasEnabledAntigravityPlugin && !$1.hasEnabledAntigravityPlugin }
@@ -580,6 +600,10 @@ struct CLIProxyClient: Sendable {
         let provider: String?
         let email: String?
         let disabled: Bool?
+        let requiresSignIn: Bool?
+        let unavailable: Bool?
+        let status: String?
+        let accessTokenExpiresAt: String?
         let projectID: String?
         let quotaPluginID: String?
         /// Codex only: claims the proxy decoded from the ID token. Holds no
@@ -591,10 +615,12 @@ struct CLIProxyClient: Sendable {
 
         enum CodingKeys: String, CodingKey {
             case authIndex = "auth_index"
+            case requiresSignIn = "requires_sign_in"
+            case accessTokenExpiresAt = "access_token_expires_at"
             case projectID = "project_id"
             case quotaPluginID = "quota_plugin_id"
             case idToken = "id_token"
-            case type, provider, email, disabled, priority, quota
+            case type, provider, email, disabled, unavailable, status, priority, quota
         }
 
         init(from decoder: Decoder) throws {
@@ -604,6 +630,10 @@ struct CLIProxyClient: Sendable {
             provider = try? container.decodeIfPresent(String.self, forKey: .provider)
             email = try? container.decodeIfPresent(String.self, forKey: .email)
             disabled = try? container.decodeIfPresent(Bool.self, forKey: .disabled)
+            requiresSignIn = try? container.decodeIfPresent(Bool.self, forKey: .requiresSignIn)
+            unavailable = try? container.decodeIfPresent(Bool.self, forKey: .unavailable)
+            status = try? container.decodeIfPresent(String.self, forKey: .status)
+            accessTokenExpiresAt = try? container.decodeIfPresent(String.self, forKey: .accessTokenExpiresAt)
             projectID = try? container.decodeIfPresent(String.self, forKey: .projectID)
             quotaPluginID = try? container.decodeIfPresent(String.self, forKey: .quotaPluginID)
             idToken = try? container.decodeIfPresent(IDTokenClaims.self, forKey: .idToken)
